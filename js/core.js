@@ -110,7 +110,8 @@ function touchHit(x, y) {
   return null;
 }
 function onTouch(e) {
-  e.preventDefault(); touch.on = true; Audio2.unlock();
+  e.preventDefault(); if (typeof Phone !== 'undefined' && Phone.on) return;
+  touch.on = true; Audio2.unlock();
   for (const t of e.changedTouches) {
     const [x, y] = toLogical(t.clientX, t.clientY);
     if (e.type === 'touchstart') {
@@ -177,7 +178,20 @@ function pollInput() {
     Object.assign(P, { x, y, a, b, pa, pb, dirPressed: dp, start });
   }
   touch.btnPressed = null;
+  // スマホ: 親は 自分の 画面ボタンを 1P に、子の スマホの 入力を 2P〜4P に まぜる
+  if (typeof Phone !== 'undefined' && Phone.on && Room.role !== 'client') {
+    const I = Phone.read(), P = pads[0];
+    if (I.x || I.y) { P.x = I.x; P.y = I.y; }
+    P.a = P.a || I.a; P.b = P.b || I.b;
+    if (I.pa) P.pa = true; if (I.pb) P.pb = true; if (I.dp) P.dirPressed = P.dirPressed || I.dp; if (I.st) P.start = true;
+    if (I.tap) { touch.any = true; touch.tapPos = I.tap; }
+  }
+  if (typeof Room !== 'undefined' && Room.role === 'host') Room.mergeInput();
 }
+// タップ(またはクリック)した場所
+function tapAt() { return touch.any ? touch.tapPos : mouse.click ? [mouse.x, mouse.y] : null; }
+const inRect = (pt, [x, y, w, h]) => pt && pt[0] > x && pt[0] < x + w && pt[1] > y && pt[1] < y + h;
+const online = () => typeof Room !== 'undefined' && Room.role !== 'local';
 function anyPressed() { return pads.some(p => p.pa) || pressedKeys.has('Enter') || pressedKeys.has('Space'); }
 function anyDir() { for (const p of pads) if (p.dirPressed) return p.dirPressed; return null; }
 
@@ -328,6 +342,8 @@ class Match {
     const G = this.game;
     if (this.state === 'ready') {
       for (let i = 0; i < this.n; i++) if (pads[i].pa && !this.ready[i]) { this.ready[i] = true; Audio2.sfx('ok'); }
+      // スマホの 部屋で ぬけた人は 待たない
+      if (online()) for (let i = 1; i < this.n; i++) if (!this.ready[i] && !Room.isHuman(i)) this.ready[i] = true;
       if (this.ready.every(Boolean) && this.t > 0.3) { this.state = 'readyGo'; this.t = 0; }
       G.updateIdle && G.updateIdle(dt);
     } else if (this.state === 'readyGo') {
@@ -352,6 +368,8 @@ class Match {
       G.updateResult ? G.updateResult(dt) : G.updatePlay(dt, true);
       if (this.t > 1.2) {
         if (anyDir()) { this.menuSel ^= 1; Audio2.sfx('move'); }
+        const tp = tapAt();
+        for (let i = 0; i < 2; i++) if (inRect(tp, [W / 2 + (i === 0 ? -230 : 230) - 190, 930 - 46, 380, 92])) { this.menuSel = i; pads[0].pa = true; }
         if (pads.some(p => p.pa)) { Audio2.sfx('ok'); if (this.menuSel === 0) App.startGame(this.opt.id, this.opt); else App.toMenu(); }
       }
     }
@@ -449,7 +467,7 @@ class Match {
       text(g, ok ? (cpu ? 'COM 準備OK' : '準備OK!') : `${KEY_LABEL[p].a} で準備OK`, bx, by, { size: 32, col: '#fff', alpha: ok ? 1 : blink, maxW: bw - 24 });
     }
     text(g, G.rule || '', W / 2, 920, { size: 34, col: '#ffe9a8', maxW: W - 120 });
-    text(g, 'ゲームパッドは Aボタンで準備OK    Esc: メニューにもどる    M: 音のオン/オフ', W / 2, 1010, { size: 26, col: 'rgba(255,255,255,0.6)' });
+    text(g, online() ? 'みんな 自分の スマホの A ボタンで 準備OK    左上の Ⅱ: メニューに もどる' : 'ゲームパッドは Aボタンで準備OK    Esc: メニューにもどる    M: 音のオン/オフ', W / 2, 1010, { size: online() ? 32 : 26, col: 'rgba(255,255,255,0.6)' });
   }
   drawResult(g) {
     const t = this.t, w = this.winner, col = this.sideCol(w), light = this.sideLight(w);
@@ -549,36 +567,58 @@ const App = {
   },
 };
 let last = performance.now();
+const PAUSE_BTN = [[W / 2 - 430, 640, 400, 110], [W / 2 + 30, 640, 400, 110]];
 function frame(now) {
   requestAnimationFrame(frame);
   let dt = clamp((now - last) / 1000, 0, 0.05); last = now;
+  const phone = typeof Phone !== 'undefined' && Phone.on;
+  if (phone) { const m = Room.meta(); Phone.mode = m[0]; Phone.playing = true; }
   pollInput();
-  if (pressedKeys.has('KeyM')) { App.muted = !App.muted; Audio2.setMute(App.muted); }
-  if (pressedKeys.has('Escape') || pads.some(p => p.start)) {
+  if (pressedKeys.has('KeyM') || (phone && Phone.takeMute())) { App.muted = !App.muted; Audio2.setMute(App.muted); }
+  const tp = App.paused ? tapAt() : null;
+  if (pressedKeys.has('Escape') || pads.some(p => p.start) || inRect(tp, PAUSE_BTN[1])) {
     if (App.match) { if (App.paused || App.match.state === 'ready' || App.match.state === 'result') { App.paused = false; App.toMenu(); } else { App.paused = true; Audio2.sfx('move'); } }
-  } else if (App.paused && pads.some(p => p.pa)) { App.paused = false; Audio2.sfx('ok'); pads.forEach(p => p.pa = false); }
+  } else if (App.paused && (pads.some(p => p.pa) || inRect(tp, PAUSE_BTN[0]))) { App.paused = false; Audio2.sfx('ok'); pads.forEach(p => p.pa = false); touch.any = false; }
   FX.update(dt);
   const gdt = dt * FX.slow;
   if (App.scene && !App.paused) App.scene.update(gdt, dt);
   else if (App.paused) Audio2.engineStop();
-  pressedKeys.clear(); mouse.click = false;
+  pressedKeys.clear(); mouse.click = false; if (App.match) touch.any = false;
 
+  // 子の スマホへ 送るフレーム(多くても 1秒に 60回)
+  const sending = typeof Room !== 'undefined' && Room.role === 'host' && Stream.clients > 0 && now - Room.lastSend >= 15;
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.fillStyle = '#000'; ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.setTransform(VIEW.s, 0, 0, VIEW.s, VIEW.ox, VIEW.oy);
+  if (sending) Stream.beginMain(ctx);
   const [sx, sy] = FX.offset();
-  ctx.setTransform(VIEW.s, 0, 0, VIEW.s, VIEW.ox + sx * VIEW.s, VIEW.oy + sy * VIEW.s);
+  ctx.save(); ctx.translate(sx, sy);
   ctx.save(); ctx.beginPath(); ctx.rect(-40, -40, W + 80, H + 80); ctx.clip();
   try { if (App.scene) App.scene.draw(ctx); } catch (e) { console.error(e); }
   ctx.restore();
   if (App.fade > 0) { ctx.fillStyle = `rgba(0,0,0,${App.fade})`; ctx.fillRect(-10, -10, W + 20, H + 20); App.fade = Math.max(0, App.fade - dt * 3); }
   if (FX.flashA > 0) { ctx.globalAlpha = FX.flashA; ctx.fillStyle = FX.flashCol; ctx.fillRect(0, 0, W, H); ctx.globalAlpha = 1; }
-  if (touch.on && App.match) drawTouchUI(ctx);
-  if (App.paused && App.match) {
-    ctx.fillStyle = 'rgba(0,0,0,0.6)'; ctx.fillRect(0, 0, W, H);
-    text(ctx, 'ポーズ中', W / 2, H / 2 - 60, { size: 110, col: '#fff', stroke: 10, strokeCol: '#000' });
-    text(ctx, '攻撃ボタン(F . U テンキー0 / Aボタン)でつづける     Esc でメニューにもどる', W / 2, H / 2 + 70, { size: 40, col: '#ffe9a8' });
+  ctx.restore();
+  if (App.paused && App.match) drawPause(ctx);
+  if (sending) Stream.endMain();
+  // ここから下は この端末だけ
+  if (phone) Phone.draw(ctx, App.muted);
+  else {
+    if (touch.on && App.match) drawTouchUI(ctx);
+    if (App.muted) text(ctx, '🔇', W - 40, 40, { size: 30 });
   }
-  if (App.muted) text(ctx, '🔇', W - 40, 40, { size: 30 });
+  if (typeof Room !== 'undefined') Room.tick(now, sending);
+}
+function drawPause(g) {
+  g.fillStyle = 'rgba(0,0,0,0.6)'; g.fillRect(-400, -200, W + 800, H + 400);
+  text(g, 'ポーズ中', W / 2, H / 2 - 120, { size: 110, col: '#fff', stroke: 10, strokeCol: '#000' });
+  text(g, online() ? 'A ボタンか「つづける」で もどる' : '攻撃ボタン(F . U テンキー0 / Aボタン)でつづける     Esc でメニューにもどる', W / 2, H / 2 - 10, { size: 36, col: '#ffe9a8' });
+  ['つづける', 'メニューへ'].forEach((s, i) => {
+    const [x, y, w, h] = PAUSE_BTN[i];
+    roundRect(g, x, y, w, h, 55); g.fillStyle = i ? 'rgba(255,255,255,0.12)' : '#ffd24a'; g.fill();
+    g.lineWidth = 3; g.strokeStyle = i ? 'rgba(255,255,255,0.5)' : '#fff'; g.stroke();
+    text(g, s, x + w / 2, y + h / 2 + 2, { size: 46, col: i ? '#fff' : '#2a1a00', shadow: !!i });
+  });
 }
 function drawTouchUI(g) {
   g.save();

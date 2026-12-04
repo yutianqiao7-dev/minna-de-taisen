@@ -10,12 +10,15 @@ const MENU_GAMES = [
 ];
 const Menu = {
   sel: 0, n: 2, com: 0, row: 0, t: 0, sparks: new Particles(), hover: -1, mapSeed: 0, ed: null,
-  enter() { this.t = 0; },
+  enter() { this.t = 0; if (online()) { Room.compact(); this.syncHumans(); } },
+  // スマホの 部屋: つながっている人数に 合わせる
+  syncHumans() { const h = Room.humans(); if (h !== this._h) { this._h = h; this.n = clamp(h, 2, 4); } },
   counts(i) { return GAMES[MENU_GAMES[i].id].counts || [2]; },
   // 選んでいるゲームで実際に使う人数と COM の数
   eff(i = this.sel) {
     const cs = this.counts(i);
     const n = cs.includes(this.n) ? this.n : (cs.filter(c => c <= this.n).pop() || cs[0]);
+    if (online()) return { n, com: Math.max(0, n - Room.humans()) };
     return { n, com: Math.min(this.com, n - 1) };
   },
   update(dt) {
@@ -39,7 +42,7 @@ const Menu = {
         if (d === 'up') this.row--;
         if (d === 'down' && this.row < 3) this.row++;
         if (this.row === 1 && (d === 'left' || d === 'right')) this.n = clamp(this.n + (d === 'left' ? -1 : 1), 2, 4);
-        if (this.row === 2 && (d === 'left' || d === 'right')) this.com = clamp(this.com + (d === 'left' ? -1 : 1), 0, this.eff().n - 1);
+        if (this.row === 2 && !online() && (d === 'left' || d === 'right')) this.com = clamp(this.com + (d === 'left' ? -1 : 1), 0, this.eff().n - 1);
       }
     }
     this.com = Math.min(this.com, 3);
@@ -55,7 +58,7 @@ const Menu = {
     if (mouse.click || touch.any) {
       if (rHover) { this.row = 3; this.openEditor(); }
       else if (nHover > 0) { this.n = nHover; this.row = 1; Audio2.sfx('move'); }
-      else if (cHover >= 0) { if (cHover < this.eff().n) { this.com = cHover; this.row = 2; Audio2.sfx('move'); } }
+      else if (cHover >= 0 && !online()) { if (cHover < this.eff().n) { this.com = cHover; this.row = 2; Audio2.sfx('move'); } }
       else if (this.hover >= 0) { this.row = 0; if (this.sel === this.hover || touch.any) this.go(this.hover); else { this.sel = this.hover; Audio2.sfx('move'); } }
       touch.any = false;
     } else if (mouse.moved && this.hover >= 0 && this.hover !== this.sel) { this.sel = this.hover; Audio2.sfx('move'); }
@@ -179,8 +182,9 @@ const Menu = {
       g.lineWidth = 3; g.strokeStyle = on ? '#fff' : 'rgba(255,255,255,0.3)'; g.stroke();
       text(g, n + '人', x + w / 2, y + h / 2 + 2, { size: 38, col: '#fff', alpha: ok ? 1 : 0.3 });
     }
-    text(g, 'COM', 752, 938, { size: 36, en: true, col: '#fff' });
-    for (let k = 0; k < 4; k++) {
+    if (online()) this.drawSlots(g, E);
+    else text(g, 'COM', 752, 938, { size: 36, en: true, col: '#fff' });
+    for (let k = 0; k < 4 && !online(); k++) {
       const [x, y, w, h] = this.cRect(k), ok = k < E.n, on = E.com === k;
       roundRect(g, x, y, w, h, 38); g.fillStyle = on ? '#7a4dff' : 'rgba(255,255,255,0.08)'; g.fill();
       g.lineWidth = 3; g.strokeStyle = on ? '#fff' : 'rgba(255,255,255,0.3)'; g.stroke();
@@ -196,12 +200,40 @@ const Menu = {
       if (ch) text(g, ch + 'こ かえてあるよ', x + w / 2, y + h / 2 + 26, { size: 20, col: on ? '#3a2800' : '#ffd24a', shadow: false });
     }
     // だれが どのキーか
-    const humans = E.n - E.com;
-    const who = [];
-    for (let p = 0; p < E.n; p++) who.push(p < humans ? `${P_NAME[p]}: ${KEY_LABEL[p].move} / ${KEY_LABEL[p].a} / ${KEY_LABEL[p].b}` : `${P_NAME[p]}: COM`);
-    text(g, who.join('     '), W / 2, 1022, { size: 22, col: 'rgba(255,255,255,0.75)', shadow: false, maxW: W - 80 });
-    text(g, '矢印・WASD: えらぶ    F / . / Enter: スタート    ゲームパッド・マウス・タッチもOK', W / 2, 1056, { size: 20, col: 'rgba(255,255,255,0.45)', shadow: false });
+    if (online()) {
+      this.drawRoom(g);
+      text(g, 'スマホは よこむきで。左半分を なぞって いどう、右の A・B ボタンで こうげき', W / 2, 1020, { size: 30, col: 'rgba(255,255,255,0.85)', shadow: false, maxW: W - 80 });
+      text(g, 'ゲームを タップで スタート(だれが おしても いいよ)    たりない人は COM が はいるよ', W / 2, 1058, { size: 26, col: 'rgba(255,255,255,0.6)', shadow: false, maxW: W - 80 });
+    } else {
+      const humans = E.n - E.com;
+      const who = [];
+      for (let p = 0; p < E.n; p++) who.push(p < humans ? `${P_NAME[p]}: ${KEY_LABEL[p].move} / ${KEY_LABEL[p].a} / ${KEY_LABEL[p].b}` : `${P_NAME[p]}: COM`);
+      text(g, who.join('     '), W / 2, 1022, { size: 22, col: 'rgba(255,255,255,0.75)', shadow: false, maxW: W - 80 });
+      text(g, '矢印・WASD: えらぶ    F / . / Enter: スタート    ゲームパッド・マウス・タッチもOK', W / 2, 1056, { size: 20, col: 'rgba(255,255,255,0.45)', shadow: false });
+    }
     if (this.ed) this.drawEditor(g);
+  },
+  // スマホの 部屋: だれが あそぶか(1P〜4P)
+  drawSlots(g, E) {
+    text(g, 'あそぶ人', 752, 938, { size: 30, col: '#fff' });
+    for (let k = 0; k < 4; k++) {
+      const [x, y, w, h] = this.cRect(k), inGame = k < E.n, human = Room.isHuman(k);
+      const col = human ? P_COL[k] : inGame ? '#7a4dff' : 'rgba(255,255,255,0.08)';
+      roundRect(g, x, y, w, h, 24); g.fillStyle = col; g.globalAlpha = inGame ? 1 : 0.5; g.fill(); g.globalAlpha = 1;
+      g.lineWidth = 3; g.strokeStyle = inGame ? '#fff' : 'rgba(255,255,255,0.3)'; g.stroke();
+      text(g, P_NAME[k], x + w / 2, y + 24, { size: 28, en: true, col: '#fff', alpha: inGame || human ? 1 : 0.35, shadow: false });
+      text(g, k === 0 ? 'おや' : human ? 'スマホ' : inGame ? 'COM' : 'ー', x + w / 2, y + 56, { size: 22, col: '#fff', alpha: inGame || human ? 1 : 0.35, shadow: false });
+    }
+  },
+  // スマホの 部屋: あいことばと QR コード
+  drawRoom(g) {
+    const x = 1490, y = 10, w = 420, h = 160;
+    panel(g, x, y, w, h, { r: 22, border: 'rgba(255,230,140,0.6)' });
+    if (Room.qr) { g.fillStyle = '#fff'; roundRect(g, x + w - 152, y + 8, 144, 144, 12); g.fill(); g.drawImage(Room.qr, x + w - 146, y + 14, 132, 132); }
+    const tx = x + (Room.qr ? 128 : w / 2);
+    text(g, 'あいことば', tx, y + 30, { size: 24, col: '#ffe9a8', shadow: false });
+    text(g, Room.code || '----', tx, y + 82, { size: 66, en: true, col: '#fff', stroke: 6, strokeCol: '#1a1030' });
+    text(g, Room.err ? 'つながらない…' : Room.qr ? 'QRで さんか' : 'じゅんび中…', tx, y + 134, { size: 22, col: Room.err ? '#ff8a8a' : 'rgba(255,255,255,0.7)', shadow: false });
   },
   drawCard(g, i) {
     const [x, y, w, h] = this.cardRect(i), on = this.sel === i, G = MENU_GAMES[i], t = this.t;
@@ -332,8 +364,28 @@ const IMAGE_LIST = [
   await Promise.race([document.fonts ? document.fonts.load('900 40px "M PLUS Rounded 1c"').catch(() => { }) : 0, new Promise(r => setTimeout(r, 2500))]);
   await loadImages(IMAGE_LIST);
   document.getElementById('load').remove();
-  App.toMenu();
+  Stream.hookAudio();
   const q = new URLSearchParams(location.search);
-  if (q.get('game')) App.startGame(q.get('game'), { n: +(q.get('n') || 2), cpu: q.get('cpu') === '1', demo: q.get('demo') === '1', mapSeed: +(q.get('map') || 1) });
-  requestAnimationFrame(frame);
+  const local = () => { App.toMenu(); requestAnimationFrame(frame); };
+  if (q.get('game')) { App.toMenu(); App.startGame(q.get('game'), { n: +(q.get('n') || 2), cpu: q.get('cpu') === '1', demo: q.get('demo') === '1', mapSeed: +(q.get('map') || 1) }); requestAnimationFrame(frame); return; }
+  const room = (q.get('room') || '').replace(/\D/g, '').slice(0, 4);
+  const S = document.getElementById('start'), msg = document.getElementById('s-msg'), codeIn = document.getElementById('s-code');
+  const join = code => {
+    S.hidden = true; Phone.start(); Audio2.unlock();
+    Room.join(code, err => { if (err && !Room.dec.latest) Room.status = err; });
+  };
+  if (/^\d{4}$/.test(room)) { codeIn.value = room; }
+  S.hidden = false;
+  document.getElementById('s-host').onclick = () => {
+    S.hidden = true; Audio2.unlock(); wakeUp(); Phone.start();
+    Room.onChange = () => { if (!App.match) Menu.syncHumans(); };
+    Room.host(); local();
+  };
+  document.getElementById('s-join').onclick = () => {
+    const c = codeIn.value.replace(/\D/g, '');
+    if (!/^\d{4}$/.test(c)) { msg.textContent = 'あいことば(4けたの数字)を 入れてね'; codeIn.focus(); return; }
+    wakeUp(); join(c);
+  };
+  codeIn.addEventListener('keydown', e => { if (e.key === 'Enter') document.getElementById('s-join').click(); });
+  document.getElementById('s-local').onclick = () => { S.hidden = true; Audio2.unlock(); local(); };
 })();

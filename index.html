@@ -2,22 +2,73 @@
 <html lang="ja">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="theme-color" content="#0b0a18">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <title>みんなで たいせん!</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=M+PLUS+Rounded+1c:wght@500;800;900&family=Russo+One&display=swap" rel="stylesheet">
 <style>
-  html, body { margin: 0; height: 100%; background: #000; overflow: hidden; touch-action: none; user-select: none; -webkit-user-select: none; }
+  html, body { margin: 0; height: 100%; background: #000; overflow: hidden; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; overscroll-behavior: none; }
   canvas { display: block; }
   #load { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; color: #fff; font: 900 28px "M PLUS Rounded 1c", sans-serif; }
+  #start { position: fixed; inset: 0; z-index: 5; display: flex; align-items: center; justify-content: center; font-family: "M PLUS Rounded 1c", sans-serif; color: #fff;
+    background: linear-gradient(rgba(6,6,16,0.55), rgba(6,6,16,0.8)), url(img/title_bg.jpg) center / cover; touch-action: manipulation; overflow: auto; }
+  #start[hidden], #rotate[hidden] { display: none; }
+  #start .box { width: min(92vw, 760px); padding: 2.2vh 3vw; text-align: center; }
+  #start h1 { margin: 0 0 .2em; font-size: clamp(30px, 7vh, 64px); font-weight: 900; letter-spacing: .02em;
+    background: linear-gradient(#fff, #ffe9a0 40%, #ffb300 70%, #ff6a00); -webkit-background-clip: text; background-clip: text; color: transparent;
+    filter: drop-shadow(0 4px 0 #1a0b00) drop-shadow(0 6px 14px rgba(0,0,0,.6)); }
+  #start .lead { margin: 0 0 2.6vh; font-size: clamp(14px, 3vh, 20px); color: #dfe8ff; font-weight: 800; }
+  #start .row { display: flex; gap: 14px; justify-content: center; align-items: stretch; flex-wrap: wrap; }
+  #start button, #start input { font: inherit; border: 0; border-radius: 999px; }
+  .big { flex: 1 1 260px; padding: 1.6vh 20px; font-size: clamp(18px, 4vh, 28px); font-weight: 900; cursor: pointer; color: #2a1600;
+    background: linear-gradient(#fff3b0, #ffc93a 55%, #ff9a1a); box-shadow: 0 6px 0 #8a4a00, 0 10px 24px rgba(0,0,0,.5); }
+  .big small { display: block; font-size: .62em; font-weight: 800; opacity: .75; }
+  .big:active { transform: translateY(4px); box-shadow: 0 2px 0 #8a4a00; }
+  .card { flex: 1 1 260px; display: flex; flex-direction: column; gap: 10px; padding: 1.4vh 16px; border-radius: 28px; background: rgba(20,24,46,.82); border: 3px solid rgba(255,255,255,.18); }
+  .card input { padding: 1.1vh 16px; text-align: center; font-size: clamp(20px, 4.4vh, 32px); font-weight: 900; letter-spacing: .3em; background: #fff; color: #14102a; }
+  .card button { padding: 1.1vh 16px; font-size: clamp(16px, 3.4vh, 24px); font-weight: 900; color: #fff; cursor: pointer; background: linear-gradient(#5ab8ff, #2a6cff); box-shadow: 0 5px 0 #13348a; }
+  .card button:active { transform: translateY(3px); box-shadow: 0 2px 0 #13348a; }
+  .sub { margin-top: 2.4vh; padding: 1vh 22px; font-size: clamp(13px, 2.6vh, 18px); font-weight: 800; color: #fff; background: rgba(255,255,255,.12); cursor: pointer; border: 2px solid rgba(255,255,255,.3) !important; }
+  #s-msg { min-height: 1.4em; margin: 1.4vh 0 0; color: #ffb0b0; font-weight: 800; font-size: clamp(13px, 2.6vh, 18px); }
+  .how { margin: 1.2vh 0 0; font-size: clamp(11px, 2.2vh, 15px); color: rgba(255,255,255,.65); font-weight: 800; line-height: 1.6; }
+  #rotate { position: fixed; inset: 0; z-index: 9; display: none; align-items: center; justify-content: center; flex-direction: column; gap: 18px; background: #0b0a18; color: #fff;
+    font: 900 22px "M PLUS Rounded 1c", sans-serif; text-align: center; }
+  #rotate b { font-size: 70px; animation: spin 1.6s ease-in-out infinite; }
+  @keyframes spin { 0%, 30% { transform: rotate(0); } 60%, 100% { transform: rotate(90deg); } }
+  @media (orientation: portrait) and (pointer: coarse) { #rotate { display: flex; } }
 </style>
 </head>
 <body>
 <div id="load">よみこみ中…</div>
 <canvas id="game"></canvas>
+<div id="start" hidden>
+  <div class="box">
+    <h1>みんなで たいせん!</h1>
+    <p class="lead">スマホ 1台に 1人。2〜4台で 同じ部屋に はいって あそぼう</p>
+    <div class="row">
+      <button id="s-host" class="big">へやを つくる<small>このスマホが「おや」になる</small></button>
+      <div class="card">
+        <input id="s-code" type="text" inputmode="numeric" maxlength="4" autocomplete="off" placeholder="あいことば">
+        <button id="s-join">へやに はいる</button>
+      </div>
+    </div>
+    <p id="s-msg"></p>
+    <p class="how">1人が「へやを つくる」→ 画面の QR コードを ほかの スマホで 読むか、4けたの あいことばを 入れて はいる</p>
+    <button id="s-local" class="sub">この1台で あそぶ(キーボード・ゲームパッド)</button>
+  </div>
+</div>
+<div id="rotate"><b>📱</b>スマホを よこむきに してね</div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js" onerror="void 0"></script>
+<script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js" onerror="void 0"></script>
+<script src="js/stream.js"></script>
 <script src="js/core.js"></script>
 <script src="js/audio.js"></script>
+<script src="js/net.js"></script>
 <script src="js/tank.js"></script>
 <script src="js/bomb.js"></script>
 <script src="js/soccer.js"></script>
