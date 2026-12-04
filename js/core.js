@@ -423,7 +423,21 @@ class Match {
       g.lineWidth = 3; g.strokeStyle = 'rgba(255,255,255,0.7)'; g.stroke();
       if (on) { g.globalCompositeOperation = 'lighter'; g.drawImage(glowSprite(this.sideCol(s)), px - 34, y - 34, 68, 68); g.globalCompositeOperation = 'source-over'; }
     };
-    if (this.sides === 2) {
+    if (need > 6) {
+      // 点数が多いときは まるの かわりに 数字で
+      if (this.sides === 2) {
+        for (let p = 0; p < 2; p++) text(g, '' + this.score[p], x + (p === 0 ? -110 : 110), y, { size: 64, en: true, col: this.sideCol(p), stroke: 6, strokeCol: '#0a0a14' });
+        text(g, 'VS', x, y, { size: 36, en: true, col: '#fff' });
+      } else {
+        const gw = 220, tw = this.sides * gw;
+        for (let s = 0; s < this.sides; s++) {
+          const gx = x - tw / 2 + s * gw;
+          text(g, this.sideName(s), gx + 60, y, { size: 30, en: true, col: this.sideCol(s), maxW: 100 });
+          text(g, '' + this.score[s], gx + 150, y, { size: 50, en: true, col: '#fff', stroke: 5, strokeCol: this.sideCol(s) });
+        }
+      }
+      text(g, need + (this.game.unit || 'ラウンド') + ' 先取', x, y + 56, { size: 26, col: 'rgba(255,255,255,0.75)' });
+    } else if (this.sides === 2) {
       for (let p = 0; p < 2; p++) for (let i = 0; i < need; i++) pip(x + (p === 0 ? -1 : 1) * (60 + i * 46), p, i < this.score[p]);
       text(g, 'VS', x, y, { size: 36, en: true, col: '#fff' });
     } else {
@@ -505,7 +519,33 @@ class Match {
 // ---------- 自分たちで決めるルール ----------
 // 各ゲームは rules: [{ key, label, opts: [[値, '表示'], ...], def }] を持つ。全ゲーム共通で COM の強さもある。
 const COMMON_RULES = [{ key: 'com', label: 'COMの強さ', opts: [[0, 'よわい'], [1, 'ふつう'], [2, 'つよい']], def: 1 }];
-function ruleDefs(id) { return ((GAMES[id] && GAMES[id].rules) || []).concat(COMMON_RULES); }
+// 数字の決まりは { key, label, num: [さいしょう, さいだい, きざみ], unit: '点', zero: 'なし', def } と書く。＋−で えらべる
+const _ruleDefsCache = {};
+function ruleDefs(id) {
+  if (_ruleDefsCache[id]) return _ruleDefsCache[id];
+  const defs = ((GAMES[id] && GAMES[id].rules) || []).concat(COMMON_RULES);
+  for (const d of defs) if (d.num && !d.opts) {
+    const [a, b, st] = d.num; d.opts = [];
+    for (let v = a; v <= b + 1e-9; v = Math.round((v + (st || 1)) * 1000) / 1000) d.opts.push([v, v === 0 && d.zero ? d.zero : v + (d.unit || '')]);
+  }
+  if (GAMES[id]) _ruleDefsCache[id] = defs;
+  return defs;
+}
+// ラウンドの まる(n が多いときは「2/7」の数字にする)。cx(i) は i 番目の まるの x
+function roundPips(g, n, got, col, cx, y, r, max = 6) {
+  if (n <= max) {
+    for (let i = 0; i < n; i++) { g.beginPath(); g.arc(cx(i), y, r, 0, TAU); g.fillStyle = i < got ? col : 'rgba(255,255,255,0.14)'; g.fill(); g.strokeStyle = 'rgba(255,255,255,0.5)'; g.lineWidth = 2; g.stroke(); }
+    return;
+  }
+  g.beginPath(); g.arc(cx(0), y, r, 0, TAU); g.fillStyle = got ? col : 'rgba(255,255,255,0.14)'; g.fill(); g.strokeStyle = 'rgba(255,255,255,0.5)'; g.lineWidth = 2; g.stroke();
+  text(g, got + '/' + n, cx(1.9), y + 1, { size: r * 2.3, en: true, col: '#fff' });
+}
+// 残機(のこりの いのち): 小さな絵 と ×のこり
+function livesBadge(g, x, y, left, im, n, col) {
+  const w = 34, h = im ? w * im.height / im.width : w;
+  if (im) g.drawImage(im, left ? x : x - w, y - h / 2, w, h);
+  text(g, '×' + n, left ? x + w + 4 : x - w - 4, y + 1, { size: 26, en: true, col: col || '#fff', align: left ? 'left' : 'right' });
+}
 function defaultRules(id) { const R = {}; for (const d of ruleDefs(id)) R[d.key] = d.def; return R; }
 const _rulesCache = {};
 function loadRules(id) {

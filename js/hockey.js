@@ -13,7 +13,7 @@ GAMES.hockey = (() => {
     const ais = opt.com.map(c => c ? comLevel(new HockeyAI(), RL.com) : null);
 
     const game = {
-      title: 'エアホッケー', sub: 'マレットで パックを打って 相手のゴールへ!', rounds: PTS, bgm: 'hockey', introLen: 1.3, roundEndLen: 2.2,
+      title: 'エアホッケー', sub: 'マレットで パックを打って 相手のゴールへ!', rounds: PTS, unit: '点', bgm: 'hockey', introLen: 1.3, roundEndLen: 2.2,
       introSub: 'FACE OFF',
       rule: `先に${PTS}点取ったほうの勝ち!  かべに当てて ななめから ねらおう`,
       introLabel(M) { return `${M.score[0]} - ${M.score[1]}`; },
@@ -295,7 +295,7 @@ GAMES.hockey = (() => {
   return {
     create, name: 'エアホッケー', counts: [2],
     rules: [
-      { key: 'rounds', label: '何点先取', opts: [[3, '3点'], [5, '5点'], [7, '7点'], [10, '10点']], def: 7 },
+      { key: 'rounds', label: '何点先取', num: [1, 20], unit: '点', def: 7 },
       { key: 'goal', label: 'ゴールの大きさ', opts: [[120, 'せまい'], [165, 'ふつう'], [230, 'ひろい']], def: 165 },
       { key: 'speed', label: 'パックの速さ', opts: [[0, 'ゆっくり'], [1, 'ふつう'], [2, 'はやい']], def: 1 },
     ],

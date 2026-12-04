@@ -74,10 +74,18 @@ const Menu = {
   closeEditor() { saveRules(this.ed.id, this.ed.R); this.ed = null; Audio2.sfx('ok'); touch.any = false; },
   edDefs() { return ruleDefs(this.ed.id); },
   edLayout() {
-    const defs = this.edDefs(), rh = 86, h = 215 + defs.length * rh + 125, y0 = (H - h) / 2;
+    const defs = this.edDefs(), rh = defs.length > 6 ? 80 : 88, h = 215 + defs.length * rh + 125, y0 = Math.max(8, (H - h) / 2);
     return { defs, rh, y0, h, x0: 250, w: W - 500, rowY: i => y0 + 205 + i * rh, btnY: y0 + h - 78 };
   },
   pillRect(i, k) { const L = this.edLayout(); return [L.x0 + 560 + k * 214, L.rowY(i) - 32, 200, 64]; },
+  // 数字の決まり: [−] 数字 [+]
+  stepRect(i, s) { const L = this.edLayout(); return [L.x0 + 560 + (s > 0 ? 520 : 0), L.rowY(i) - 34, 136, 68]; },
+  stepBy(i, s) {
+    const d = this.edDefs()[i], k = d.opts.findIndex(o => o[0] === this.ed.R[d.key]);
+    const nk = clamp(k + s, 0, d.opts.length - 1);
+    if (nk === k) { Audio2.sfx('clink'); return; }
+    this.setRule(i, nk); this.ed.pop = { i, t: 0 };
+  },
   edBtnRect(k) { const L = this.edLayout(); return [W / 2 + (k ? 30 : -430), L.btnY - 40, 400, 80]; },
   setRule(i, k) {
     const E = this.ed, d = this.edDefs()[i], o = d.opts[k];
@@ -87,7 +95,7 @@ const Menu = {
   edReset() { this.ed.R = defaultRules(this.ed.id); saveRules(this.ed.id, this.ed.R); Audio2.sfx('ok'); },
   updateEditor(dt) {
     const E = this.ed, defs = this.edDefs(), nr = defs.length + 1;
-    E.t += dt;
+    E.t += dt; if (E.pop) { E.pop.t += dt; if (E.pop.t > 0.3) E.pop = null; }
     const back = pressedKeys.has('Escape') || pressedKeys.has('Backspace') || pads.some(p => p.pb || p.start);
     if (back && E.t > 0.2) { this.closeEditor(); return; }
     const d = anyDir();
@@ -98,7 +106,7 @@ const Menu = {
         const s = d === 'left' ? -1 : 1;
         if (E.row < defs.length) {
           const df = defs[E.row], k = df.opts.findIndex(o => o[0] === E.R[df.key]);
-          this.setRule(E.row, clamp(k + s, 0, df.opts.length - 1));
+          if (df.num) this.stepBy(E.row, s); else this.setRule(E.row, clamp(k + s, 0, df.opts.length - 1));
         } else { E.btn = s < 0 ? 0 : 1; Audio2.sfx('move'); }
       }
     }
@@ -106,14 +114,17 @@ const Menu = {
     const inR = ([x, y, w, h]) => mx > x && mx < x + w && my > y && my < y + h;
     if ((mouse.click || touch.any) && E.t > 0.15) {
       touch.any = false;
-      for (let i = 0; i < defs.length; i++) for (let k = 0; k < defs[i].opts.length; k++) if (inR(this.pillRect(i, k))) { E.row = i; this.setRule(i, k); return; }
+      for (let i = 0; i < defs.length; i++) {
+        if (defs[i].num) { for (const st of [-1, 1]) if (inR(this.stepRect(i, st))) { E.row = i; this.stepBy(i, st); return; } continue; }
+        for (let k = 0; k < defs[i].opts.length; k++) if (inR(this.pillRect(i, k))) { E.row = i; this.setRule(i, k); return; }
+      }
       if (inR(this.edBtnRect(0))) { E.row = defs.length; E.btn = 0; this.edReset(); return; }
       if (inR(this.edBtnRect(1))) { this.closeEditor(); return; }
       const L = this.edLayout();
       if (!inR([L.x0, L.y0, L.w, L.h])) { this.closeEditor(); return; }
     }
     if (anyPressed() && E.t > 0.2) {
-      if (E.row < defs.length) { const df = defs[E.row], k = df.opts.findIndex(o => o[0] === E.R[df.key]); this.setRule(E.row, (k + 1) % df.opts.length); }
+      if (E.row < defs.length) { const df = defs[E.row], k = df.opts.findIndex(o => o[0] === E.R[df.key]); if (df.num) this.stepBy(E.row, 1); else this.setRule(E.row, (k + 1) % df.opts.length); }
       else if (E.btn === 0) this.edReset();
       else this.closeEditor();
     }
@@ -132,6 +143,7 @@ const Menu = {
       const changed = E.R[d.key] !== d.def;
       text(g, d.label, L.x0 + 70, y, { size: 36, col: '#fff', align: 'left', maxW: 470 });
       if (changed) { g.beginPath(); g.arc(L.x0 + 52, y, 7, 0, TAU); g.fillStyle = '#ffd24a'; g.fill(); }
+      if (d.num) { this.drawStepper(g, d, i, E, G); return; }
       d.opts.forEach((o, k) => {
         const [x, yy, w, h] = this.pillRect(i, k), sel = E.R[d.key] === o[0];
         roundRect(g, x, yy, w, h, 32);
@@ -150,6 +162,23 @@ const Menu = {
     });
     g.restore();
     text(g, '上下: えらぶ    左右 / F / Enter: かえる    G / Esc: もどる    マウス・タッチもOK', W / 2, 1056, { size: 22, col: 'rgba(255,255,255,0.55)', shadow: false });
+  },
+  drawStepper(g, d, i, E, G) {
+    const v = E.R[d.key], k = d.opts.findIndex(o => o[0] === v), y = this.edLayout().rowY(i);
+    for (const st of [-1, 1]) {
+      const [x, yy, w, h] = this.stepRect(i, st), can = st < 0 ? k > 0 : k < d.opts.length - 1;
+      roundRect(g, x, yy, w, h, 34);
+      const gr = g.createLinearGradient(0, yy, 0, yy + h);
+      gr.addColorStop(0, can ? '#ffffff' : 'rgba(255,255,255,0.12)'); gr.addColorStop(1, can ? G.col : 'rgba(255,255,255,0.06)');
+      g.fillStyle = gr; g.fill(); g.lineWidth = 3; g.strokeStyle = can ? '#fff' : 'rgba(255,255,255,0.2)'; g.stroke();
+      text(g, st < 0 ? '−' : '+', x + w / 2, yy + h / 2 + 2, { size: 56, en: true, col: can ? '#14101e' : 'rgba(255,255,255,0.3)', shadow: false });
+    }
+    const cx = this.edLayout().x0 + 560 + 328, pop = E.pop && E.pop.i === i ? 1 + 0.25 * Math.sin(Math.PI * E.pop.t / 0.3) : 1;
+    roundRect(g, cx - 170, y - 34, 340, 68, 34); g.fillStyle = 'rgba(0,0,0,0.35)'; g.fill(); g.lineWidth = 2; g.strokeStyle = 'rgba(255,255,255,0.25)'; g.stroke();
+    g.save(); g.translate(cx, y + 2); g.scale(pop, pop);
+    text(g, d.opts[k] ? d.opts[k][1] : String(v), 0, 0, { size: 42, col: v === d.def ? '#fff' : '#ffe27a', stroke: 6, strokeCol: '#0a0a14', maxW: 320 });
+    g.restore();
+    text(g, 'ふだんは ' + (d.opts.find(o => o[0] === d.def) || [0, d.def])[1], this.edLayout().x0 + 560 + 672, y + 2, { size: 20, col: 'rgba(255,255,255,0.5)', align: 'left', shadow: false, maxW: 168 });
   },
   go(i) {
     Audio2.sfx('ok');

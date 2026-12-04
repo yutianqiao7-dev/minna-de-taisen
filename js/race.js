@@ -49,7 +49,7 @@ GAMES.race = (() => {
     })();
 
     const game = {
-      title: 'グランプリ・レース', sub: `${LAPS}周を さきに走りきった人の勝ち!`, rounds: WINS, bgm: 'race',
+      title: 'グランプリ・レース', sub: `${LAPS}周を さきに走りきった人の勝ち!`, rounds: WINS, unit: 'レース', bgm: 'race',
       rule: (WINS > 1 ? `${WINS}レース先に勝った人の優勝!` : '1レース勝負!') + (NITRO ? '  ドリフトで ニトロを ためよう' : '  ニトロなし'),
       help(p, cpu) {
         if (cpu) return [['COM', 'コンピューターが相手']];
@@ -364,9 +364,8 @@ GAMES.race = (() => {
           roundRect(g, nx + k * 30, 42, 24, 26, 5); g.fillStyle = 'rgba(255,255,255,0.12)'; g.fill();
           if (f > 0) { roundRect(g, nx + k * 30, 42 + 26 * (1 - f), 24, 26 * f, 5); g.fillStyle = f >= 1 ? '#ff8a20' : '#a05a20'; g.fill(); }
         }
-        for (let i = 0; i < game.rounds; i++) {
-          g.beginPath(); g.arc(x + sw - 40 - i * 28, 44, 9, 0, TAU); g.fillStyle = M && i < M.score[p] ? P_COL[p] : 'rgba(255,255,255,0.14)'; g.fill(); g.strokeStyle = 'rgba(255,255,255,0.5)'; g.lineWidth = 2; g.stroke();
-        }
+        const pm = N > 2 ? 3 : 6, rn = game.rounds <= pm ? game.rounds : 3;
+        roundPips(g, game.rounds, M ? M.score[p] : 0, P_COL[p], i => x + sw - 40 - (rn - 1 - i) * 28, 44, 9, pm);
       }
     }
     game.dbg = () => ({ cars, S, finishOrder, obstacles });
@@ -405,8 +404,8 @@ GAMES.race = (() => {
   return {
     create, name: 'グランプリ・レース', counts: [2, 3, 4],
     rules: [
-      { key: 'rounds', label: '何レース先取', opts: [[1, '1'], [2, '2'], [3, '3']], def: 2 },
-      { key: 'laps', label: '何周', opts: [[1, '1周'], [2, '2周'], [3, '3周'], [5, '5周']], def: 3 },
+      { key: 'rounds', label: '何レース先取', num: [1, 7], unit: 'レース', def: 2 },
+      { key: 'laps', label: '何周', num: [1, 10], unit: '周', def: 3 },
       { key: 'course', label: 'コース', opts: [[0, 'じゅんばん'], [1, 'コース1'], [2, 'コース2'], [3, 'コース3']], def: 0 },
       { key: 'nitro', label: 'ニトロ', opts: [[0, 'なし'], [1, 'ふつう'], [2, 'たっぷり']], def: 1 },
     ],

@@ -50,7 +50,7 @@ GAMES.soccer = (() => {
     const game = {
       sides: 2, pcol: p => SLIME_COL[p],
       sideName: s => N > 2 ? ['赤チーム', '青チーム'][s] : pname(opt, s),
-      title: 'ぷにぷにサッカー', sub: 'ジャンプとキックで ボールを相手のゴールへ!', rounds: PTS, bgm: 'soccer', introLen: 1.6, roundEndLen: 2.6,
+      title: 'ぷにぷにサッカー', sub: 'ジャンプとキックで ボールを相手のゴールへ!', rounds: PTS, unit: '点', bgm: 'soccer', introLen: 1.6, roundEndLen: 2.6,
       rule: (N > 2 ? '1P・3P(赤) 対 2P・4P(青)! ' : '') + `先に${PTS}点取ったほうの勝ち!` + (CAMP_LIMIT ? `  自分のゴールに${Math.floor(CAMP_LIMIT)}秒以上いると相手の点` : ''),
       introLabel(M) { return `${M.score[0]} - ${M.score[1]}`; },
       roundLabel(w) { return w < 0 ? 'NO GOAL' : 'GOAL!!'; },
@@ -361,7 +361,7 @@ GAMES.soccer = (() => {
   return {
     create, name: 'ぷにぷにサッカー', counts: [2, 4],
     rules: [
-      { key: 'rounds', label: '何点先取', opts: [[3, '3点'], [5, '5点'], [7, '7点'], [10, '10点']], def: 5 },
+      { key: 'rounds', label: '何点先取', num: [1, 20], unit: '点', def: 5 },
       { key: 'camp', label: 'ゴールにいられる時間', opts: [[2.2, '2秒'], [5, '5秒'], [0, 'せいげんなし']], def: 2.2 },
       { key: 'ball', label: 'ボールのおもさ', opts: [[1150, 'かるい'], [1750, 'ふつう'], [2400, 'おもい']], def: 1750 },
       { key: 'jump', label: 'ジャンプ力', opts: [[1000, 'ひくい'], [1180, 'ふつう'], [1380, 'たかい']], def: 1180 },

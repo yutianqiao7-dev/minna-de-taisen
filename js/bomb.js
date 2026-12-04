@@ -11,7 +11,7 @@ GAMES.bomb = (() => {
     const P = new Particles();
     let grid, items, bombs, flames, players, roundT, roundOver, endT, sudden, fallQ, fallT, falling, floorLayer;
     const N = opt.n, PRE = ['r_', 'b_', 'g_', 'y_'];
-    const R = opt.rules || {}, SUDDEN_AT = R.sudden ?? 90, ITEMS_ON = R.items ?? 1;
+    const R = opt.rules || {}, SUDDEN_AT = R.sudden ?? 90, ITEMS_ON = R.items ?? 1, LIVES = R.lives || 1;
     const ais = opt.com.map(c => c ? comLevel(new BombAI(), R.com) : null);
     const nearestFoe = me => { let best = null, bd = 1e9; for (const o of players) { if (o === me || !o.alive) continue; const d = Math.abs(o.x - me.x) + Math.abs(o.y - me.y); if (d < bd) { bd = d; best = o; } } return best || me; };
 
@@ -41,7 +41,7 @@ GAMES.bomb = (() => {
 
     const game = {
       title: 'ボム・パニック', sub: 'ばくだんで ブロックをこわして、相手をふきとばせ!', rounds: R.rounds || 3, bgm: 'bomb',
-      rule: (N > 2 ? '最後まで のこった人がラウンドの勝ち。' : '') + `先に${R.rounds || 3}ラウンド取った人の勝ち!` + (SUDDEN_AT ? `  ${SUDDEN_AT}秒たつと ブロックが ふってくる` : ''),
+      rule: (N > 2 ? '最後まで のこった人がラウンドの勝ち。' : '') + `先に${R.rounds || 3}ラウンド取った人の勝ち!` + (SUDDEN_AT ? `  ${SUDDEN_AT}秒たつと ブロックが ふってくる` : '') + (LIVES > 1 ? `  残機${LIVES}(${LIVES - 1}回 ふっかつ できる)` : ''),
       help(p, cpu) {
         if (cpu) return [['COM', 'コンピューターが相手']];
         const K = KEY_LABEL[p];
@@ -69,7 +69,7 @@ GAMES.bomb = (() => {
         const pool = []; for (const k in want) for (let i = 0; i < want[k]; i++) pool.push(k);
         bricks.sort(() => Math.random() - 0.5);
         for (const [c, r] of bricks) { if (!pool.length) break; if (!grid[r][c].item) grid[r][c].item = pool.pop(); }
-        players = Array.from({ length: N }, (_, i) => ({ i, x: spawns[i][0] + 0.5, y: spawns[i][1] + 0.5, alive: true, range: R.fire || 2, max: R.bombs || 1, speed: 3.6, kick: !!R.kick, dir: i ? 'left' : 'right', walk: 0, moving: false, deadT: 0, inv: 0, pick: null }));
+        players = Array.from({ length: N }, (_, i) => ({ i, x: spawns[i][0] + 0.5, y: spawns[i][1] + 0.5, alive: true, range: R.fire || 2, max: R.bombs || 1, speed: 3.6, kick: !!R.kick, dir: i ? 'left' : 'right', walk: 0, moving: false, deadT: 0, inv: 0, pick: null, lives: LIVES, respawnT: 0 }));
         players.forEach(p => p.dir = (p.i === 0 || p.i === 3) ? 'down' : 'up');
         roundT = 0; roundOver = null; endT = 0; sudden = false; fallQ = spiralOrder(); fallT = 0; falling = [];
         for (const a of ais) if (a) a.reset();
@@ -196,12 +196,37 @@ GAMES.bomb = (() => {
       const x = sx(it.c + 0.5), y = sy(it.r + 0.5);
       for (let i = 0; i < 10; i++) P.add({ kind: 'spark', x, y, vx: rand(-300, 300), vy: rand(-400, 0), g: 600, size: 3, life: 0.5, col: ITEM_COL[it.k] });
     }
-    function killPlayer(p) {
-      if (!p.alive) return; p.alive = false; p.deadT = 0;
+    function killPlayer(p, force) {
+      if (!p.alive || (p.inv > 0 && !force)) return; p.alive = false; p.deadT = 0;
+      p.lives--; p.respawnT = p.lives > 0 ? 2.4 : 0;
       Audio2.sfx('death'); FX.shake(18, 0.5); FX.slowmo(0.35, 0.8); FX.flash(0.35, '#fff');
       const x = sx(p.x), y = sy(p.y);
       for (let i = 0; i < 30; i++) { const a = rand(0, TAU), v = rand(100, 600); P.add({ kind: 'glow', x, y: y - 40, vx: Math.cos(a) * v, vy: Math.sin(a) * v, drag: 0.06, size: rand(10, 22), life: rand(0.5, 1), col: P_COL[p.i] }); }
       P.add({ kind: 'ring', x, y: y - 40, size: 30, grow: 500, life: 0.5, col: P_COL_LIGHT[p.i], lw: 12 });
+    }
+
+    // 残機があれば あいている 安全なマスに もどってくる(しばらく むてき)
+    function respawnPlayer(p) {
+      const foes = players.filter(o => o !== p && o.alive), soon = new Set(fallQ.slice(0, 30).map(([c, r]) => c + ',' + r));
+      for (const f of falling) soon.add(f.c + ',' + f.r);
+      let best = null, bs = -1e9;
+      for (let r = 1; r < ROWS - 1; r++) for (let c = 1; c < COLS - 1; c++) {
+        if (grid[r][c] || soon.has(c + ',' + r) || flames.some(f => f.c === c && f.r === r)) continue;
+        let danger = false;
+        for (const b of bombs) { const bc = Math.floor(b.fx), br = Math.floor(b.fy); if ((bc === c && Math.abs(br - r) <= b.range + 1) || (br === r && Math.abs(bc - c) <= b.range + 1)) danger = true; }
+        if (danger) continue;
+        const free = Object.values(DIRS).filter(([dc, dr]) => !grid[r + dr][c + dc]).length;
+        const d = foes.length ? Math.min(...foes.map(o => Math.abs(o.x - c - 0.5) + Math.abs(o.y - r - 0.5))) : 0;
+        const sc = Math.min(d, 9) + free * 1.5 + Math.random() * 0.5;
+        if (sc > bs) { bs = sc; best = [c, r]; }
+      }
+      if (!best) { p.respawnT = 0.5; return; }
+      Object.assign(p, { x: best[0] + 0.5, y: best[1] + 0.5, alive: true, deadT: 0, respawnT: 0, inv: 2.5, moving: false, dir: 'down' });
+      Audio2.sfx('power');
+      const x = sx(p.x), y = sy(p.y);
+      P.add({ kind: 'ring', x, y: y - 40, size: 130, grow: -110, life: 0.45, col: P_COL_LIGHT[p.i], lw: 10 });
+      P.add({ kind: 'glow', x, y: y - 40, size: 170, life: 0.4, col: P_COL[p.i] });
+      p.pick = { s: 'ふっかつ', t: 0, col: P_COL[p.i] };
     }
 
     // ---- 1フレーム ----
@@ -222,7 +247,7 @@ GAMES.bomb = (() => {
           f.landed = true; grid[f.r][f.c] = { k: 'stone', item: null, burn: 0 };
           items = items.filter(it => !(it.c === f.c && it.r === f.r));
           for (const b of bombs) if (Math.floor(b.fx) === f.c && Math.floor(b.fy) === f.r) b.t = 0;
-          for (const p of players) if (p.alive && Math.floor(p.x) === f.c && Math.floor(p.y) === f.r) killPlayer(p);
+          for (const p of players) if (p.alive && Math.floor(p.x) === f.c && Math.floor(p.y) === f.r) killPlayer(p, true);
           Audio2.sfx('fall', 0.05); FX.shake(5, 0.15);
           for (let i = 0; i < 6; i++) P.add({ kind: 'smoke', x: sx(f.c + 0.5) + rand(-50, 50), y: sy(f.r + 1), vx: rand(-80, 80), vy: rand(-30, 0), size: rand(16, 28), grow: 30, life: 0.8, col: '#bbb', alpha: 0.5 });
         }
@@ -237,6 +262,7 @@ GAMES.bomb = (() => {
       // プレイヤー
       for (const p of players) {
         p.inv = Math.max(0, p.inv - dt);
+        if (!p.alive && p.respawnT > 0 && !ended) { p.respawnT -= dt; if (p.respawnT <= 0) respawnPlayer(p); }
         if (!p.alive) { p.deadT += dt; continue; }
         let inp = pads[p.i];
         if (ais[p.i]) inp = ais[p.i].think(dt, p, nearestFoe(p), api);
@@ -308,7 +334,7 @@ GAMES.bomb = (() => {
       flames = flames.filter(f => f.t > 0);
       // 勝ち負け
       if (roundOver === null && !ended) {
-        const alive = players.filter(p => p.alive);
+        const alive = players.filter(p => p.alive || p.respawnT > 0);
         if (alive.length <= 1) { endT += dt; if (endT > 1.6) roundOver = alive.length === 0 ? -1 : alive[0].i; }
       }
     }
@@ -325,6 +351,7 @@ GAMES.bomb = (() => {
       let sc = 1, alpha = 1;
       if (!p.alive) { const k = Math.min(1, p.deadT / 0.8); tilt = p.deadT * 14; sc = 1 + k * 0.4; alpha = 1 - k; bob = k * 60; }
       if (alpha <= 0) return;
+      if (p.alive && p.inv > 0 && Math.floor(p.inv * 12) % 2 === 0) alpha = 0.45;
       // 影
       g.save(); g.globalAlpha = 0.35 * alpha; g.fillStyle = '#000'; g.beginPath(); g.ellipse(x, y, Math.max(4, 34 - bob * 0.3), 11, 0, 0, TAU); g.fill(); g.restore();
       // 足もとのリング
@@ -429,15 +456,14 @@ GAMES.bomb = (() => {
         text(g, name, x0 + dir * 80, 58, { size: 44, en: true, col: P_COL[p], align: left ? 'left' : 'right' });
         const stats = [['bi_fire', pl.range], ['bi_bomb', pl.max], ['bi_speed', Math.round((pl.speed - 3.6) / 0.5) + 1]];
         if (pl.kick) stats.push(['bi_kick', '']);
+        if (LIVES > 1) stats.unshift([PRE[p] + 'front', Math.max(0, pl.lives)]);
         stats.forEach(([k, v], i) => {
           const xx = x0 + dir * (80 + i * 110) + (left ? 0 : -46);
-          if (IMG[k]) g.drawImage(IMG[k], xx, 100, 46, 46);
+          const ic = IMG[k], iw = ic ? Math.min(46, 46 * ic.width / ic.height) : 46;
+          if (ic) g.drawImage(ic, xx + (46 - iw) / 2, 100, iw, 46);
           if (v !== '') text(g, '' + v, xx + 54, 124, { size: 32, en: true, align: 'left' });
         });
-        for (let i = 0; i < game.rounds; i++) {
-          const rx = W / 2 + (left ? -1 : 1) * (170 + i * 40);
-          g.beginPath(); g.arc(rx, 70, 13, 0, TAU); g.fillStyle = M && i < M.score[p] ? P_COL[p] : 'rgba(255,255,255,0.14)'; g.fill(); g.strokeStyle = 'rgba(255,255,255,0.5)'; g.lineWidth = 2; g.stroke();
-        }
+        roundPips(g, game.rounds, M ? M.score[p] : 0, P_COL[p], i => W / 2 + (left ? -1 : 1) * (170 + i * 40), 70, 13);
       }
       const rem = Math.max(0, SUDDEN_AT - roundT);
       if (sudden) text(g, 'ブロックが ふってくる!', W / 2, 72, { size: 40, col: Math.floor(roundT * 4) % 2 ? '#ff4040' : '#ffd040', stroke: 6, strokeCol: '#000' });
@@ -447,19 +473,19 @@ GAMES.bomb = (() => {
       const xs = [30, 455, W / 2 + 150, W / 2 + 575];
       for (let p = 0; p < N; p++) {
         const pl = players[p], x = xs[p];
-        g.globalAlpha = pl.alive ? 1 : 0.4;
+        g.globalAlpha = pl.alive || pl.respawnT > 0 ? 1 : 0.4;
         const im = IMG[PRE[p] + 'front'];
         if (im) g.drawImage(im, x, 40, 74, 95);
         text(g, pname(opt, p), x + 86, 52, { size: 34, en: true, col: P_COL[p], align: 'left', maxW: 110 });
-        for (let i = 0; i < game.rounds; i++) {
-          const rx = x + 220 + i * 32;
-          g.beginPath(); g.arc(rx, 52, 10, 0, TAU); g.fillStyle = M && i < M.score[p] ? P_COL[p] : 'rgba(255,255,255,0.14)'; g.fill(); g.strokeStyle = 'rgba(255,255,255,0.5)'; g.lineWidth = 2; g.stroke();
-        }
+        roundPips(g, game.rounds, M ? M.score[p] : 0, P_COL[p], i => x + 220 + i * 32, 52, 10);
         const stats = [['bi_fire', pl.range], ['bi_bomb', pl.max], ['bi_speed', Math.round((pl.speed - 3.6) / 0.5) + 1]];
         if (pl.kick) stats.push(['bi_kick', '']);
+        if (LIVES > 1) stats.unshift([PRE[p] + 'front', Math.max(0, pl.lives)]);
+        const stp = stats.length > 4 ? 64 : 74;
         stats.forEach(([k, v], i) => {
-          const xx = x + 86 + i * 74;
-          if (IMG[k]) g.drawImage(IMG[k], xx, 92, 38, 38);
+          const xx = x + 86 + i * stp;
+          const ic = IMG[k], iw = ic ? Math.min(38, 38 * ic.width / ic.height) : 38;
+          if (ic) g.drawImage(ic, xx + (38 - iw) / 2, 92, iw, 38);
           if (v !== '') text(g, '' + v, xx + 42, 112, { size: 26, en: true, align: 'left' });
         });
         g.globalAlpha = 1;
@@ -589,9 +615,10 @@ GAMES.bomb = (() => {
   return {
     create, name: 'ボム・パニック', counts: [2, 3, 4],
     rules: [
-      { key: 'rounds', label: '何ラウンド先取', opts: [[1, '1'], [2, '2'], [3, '3'], [5, '5']], def: 3 },
-      { key: 'fire', label: 'さいしょの火力', opts: [[1, '1'], [2, '2'], [3, '3'], [5, '5']], def: 2 },
-      { key: 'bombs', label: 'さいしょのボムの数', opts: [[1, '1'], [2, '2'], [3, '3']], def: 1 },
+      { key: 'rounds', label: '何ラウンド先取', num: [1, 9], unit: 'ラウンド', def: 3 },
+      { key: 'lives', label: '残機(ふっかつ できる)', num: [1, 9], unit: 'き', def: 1 },
+      { key: 'fire', label: 'さいしょの火力', num: [1, 9], def: 2 },
+      { key: 'bombs', label: 'さいしょのボムの数', num: [1, 8], unit: 'こ', def: 1 },
       { key: 'kick', label: 'さいしょからキック', opts: [[0, 'なし'], [1, 'あり']], def: 0 },
       { key: 'items', label: 'アイテム', opts: [[0, 'なし'], [1, 'ふつう'], [2, 'たくさん']], def: 1 },
       { key: 'sudden', label: 'ブロックがふってくる', opts: [[60, '60秒'], [90, '90秒'], [120, '120秒'], [0, 'なし']], def: 90 },

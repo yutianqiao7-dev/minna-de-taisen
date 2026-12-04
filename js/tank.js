@@ -79,9 +79,9 @@ GAMES.tank = (() => {
 
   function create(opt) {
     const P = new Particles();
-    let map, tanks, bullets, missiles, items, beams, decal, decalG, staticLayer, itemTimer, roundT, sudden, roundOver, endT;
+    let map, spawnPts, tanks, bullets, missiles, items, beams, decal, decalG, staticLayer, itemTimer, roundT, sudden, roundOver, endT;
     const N = opt.n;
-    const R = opt.rules || {}, HPMAX = R.hp || 3, BOUNCE = R.bounce ?? 2, ITEMS_ON = R.items ?? 1, SUDDEN_T = R.sudden ?? 75;
+    const R = opt.rules || {}, HPMAX = R.hp || 3, BOUNCE = R.bounce ?? 2, ITEMS_ON = R.items ?? 1, SUDDEN_T = R.sudden ?? 75, LIVES = R.lives || 1;
     const ais = opt.com.map(c => c ? comLevel(new TankAI(), R.com) : null);
     const nearestFoe = (t, needSight) => { let best = null, bd = 1e9; for (const o of tanks) { if (o === t || !o.alive) continue; let d = dist(t.x, t.y, o.x, o.y); if (needSight && !lineClear(t.x, t.y, o.x, o.y, 16)) d += 900; if (d < bd) { bd = d; best = o; } } return best; };
 
@@ -113,7 +113,7 @@ GAMES.tank = (() => {
 
     const game = {
       title: 'タンク・デュエル', sub: BOUNCE ? `戦車でうちあう!たまは かべで${BOUNCE}回はねかえる` : '戦車でうちあう!たまは かべで消える', rounds: R.rounds || 3, bgm: 'tank',
-      rule: (N > 2 ? '最後まで のこった戦車がラウンドの勝ち。' : '') + `先に${R.rounds || 3}ラウンド取った人の勝ち!` + (ITEMS_ON ? '  アイテムで とくしゅ攻撃' : '  アイテムなし'),
+      rule: (N > 2 ? '最後まで のこった戦車がラウンドの勝ち。' : '') + `先に${R.rounds || 3}ラウンド取った人の勝ち!` + (ITEMS_ON ? '  アイテムで とくしゅ攻撃' : '  アイテムなし') + (LIVES > 1 ? `  残機${LIVES}(${LIVES - 1}回 ふっかつ できる)` : ''),
       help(p, cpu) {
         if (cpu) return [['COM', 'コンピューターが相手']];
         const K = KEY_LABEL[p];
@@ -122,10 +122,10 @@ GAMES.tank = (() => {
       portrait(g, p, x, y) { const im = IMG[TANK_IMG[p]]; if (im) { g.save(); g.translate(x, y); g.rotate(-Math.PI / 2 + (p ? 0 : 0)); g.drawImage(im, -im.width * 0.2, -im.height * 0.2, im.width * 0.4, im.height * 0.4); g.restore(); } },
       resetRound(n) {
         const m = buildMap(MAPS[n === 0 ? 0 : (opt.mapSeed + n - 1) % MAPS.length], N);
-        map = m.grid;
+        map = m.grid; spawnPts = m.spawns.filter(Boolean);
         tanks = Array.from({ length: N }, (_, i) => {
           const [c, r] = m.spawns[i];
-          return { i, x: OX + (c + 0.5) * T, y: OY + (r + 0.5) * T, a: i % 2 === 0 ? 0 : Math.PI, vx: 0, vy: 0, hp: HPMAX, inv: 0, cool: 0, sp: null, shield: 0, shieldT: 0, speedT: 0, alive: true, flash: 0, trackD: 0, charge: 0, smokeT: 0, recoil: 0, deadT: 0 };
+          return { i, x: OX + (c + 0.5) * T, y: OY + (r + 0.5) * T, a: i % 2 === 0 ? 0 : Math.PI, vx: 0, vy: 0, hp: HPMAX, inv: 0, cool: 0, sp: null, shield: 0, shieldT: 0, speedT: 0, alive: true, flash: 0, trackD: 0, charge: 0, smokeT: 0, recoil: 0, deadT: 0, lives: LIVES, respawnT: 0 };
         });
         bullets = []; missiles = []; items = []; beams = []; P.clear();
         decal = makeCanvas(AW, AH); decalG = decal.getContext('2d');
@@ -284,10 +284,28 @@ GAMES.tank = (() => {
     }
     function killTank(t) {
       t.alive = false; t.hp = 0; t.deadT = 0;
+      t.lives--; t.respawnT = t.lives > 0 ? 2.4 : 0;
       explosion(t.x, t.y, 1.8, null);
       Audio2.sfx('bigboom'); FX.shake(26, 0.8); FX.flash(0.5, '#ffe0b0'); FX.slowmo(0.3, 0.9);
       const im = IMG[TANK_IMG[t.i]];
       for (let i = 0; i < 24; i++) P.add({ kind: 'debris', x: t.x, y: t.y, vx: rand(-600, 600), vy: rand(-600, 600), drag: 0.05, vr: rand(-20, 20), size: rand(16, 40), life: rand(1, 1.8), img: im, sx: rand(0, im ? im.width - 60 : 0), sy: rand(0, im ? im.height - 40 : 0), sw: 60, sh: 40 });
+    }
+    // 残機があれば 敵から いちばん遠い スタート地点に もどってくる
+    function respawnTank(t) {
+      const foes = tanks.filter(o => o !== t && o.alive);
+      let best = spawnPts[t.i] || spawnPts[0], bd = -1;
+      for (const [c, r] of spawnPts) {
+        const x = OX + (c + 0.5) * T, y = OY + (r + 0.5) * T;
+        const d = foes.length ? Math.min(...foes.map(o => dist(o.x, o.y, x, y))) : 0;
+        if (d > bd) { bd = d; best = [c, r]; }
+      }
+      const x = OX + (best[0] + 0.5) * T, y = OY + (best[1] + 0.5) * T;
+      Object.assign(t, { x, y, vx: 0, vy: 0, hp: sudden ? 1 : HPMAX, inv: 2.2, flash: 0.25, alive: true, deadT: 0, respawnT: 0, sp: null, shield: 0, shieldT: 0, speedT: 0, charge: 0, cool: 0.4 });
+      t.a = x < W / 2 ? 0 : Math.PI;
+      Audio2.sfx('shield');
+      P.add({ kind: 'ring', x, y, size: 120, grow: -100, life: 0.45, col: P_COL_LIGHT[t.i], lw: 10 });
+      P.add({ kind: 'glow', x, y, size: 160, life: 0.4, col: P_COL[t.i] });
+      t.pickText = { s: 'ふっかつ', t: 0 };
     }
     function explosion(x, y, s = 1, owner) {
       P.add({ kind: 'glow', x, y, size: 160 * s, life: 0.25, col: '#ffdd88' });
@@ -320,6 +338,7 @@ GAMES.tank = (() => {
         t.inv = Math.max(0, t.inv - dt); t.flash = Math.max(0, t.flash - dt); t.cool -= dt; t.recoil = Math.max(0, t.recoil - dt * 6);
         if (t.shieldT > 0) { t.shieldT -= dt; if (t.shieldT <= 0) t.shield = 0; }
         t.speedT = Math.max(0, t.speedT - dt);
+        if (!t.alive && t.respawnT > 0 && !ended) { t.respawnT -= dt; if (t.respawnT <= 0) respawnTank(t); }
         if (!t.alive) { t.deadT += dt; if (Math.random() < dt * 14) P.add({ kind: 'smoke', x: t.x + rand(-20, 20), y: t.y + rand(-20, 20), vx: rand(-20, 20), vy: rand(-60, -20), size: rand(20, 36), grow: 30, life: rand(1, 2), col: '#222', alpha: 0.6 }); if (Math.random() < dt * 8) P.add({ kind: 'glow', x: t.x + rand(-20, 20), y: t.y + rand(-20, 20), size: rand(14, 26), life: 0.3, col: '#ff7020' }); continue; }
         let inp = pads[t.i];
         if (ais[t.i]) inp = ais[t.i].think(dt, t, nearestFoe(t, true) || t, { map, bullets, items, cellAt, lineClear, solidAt, OX, OY, T, COLS, ROWS });
@@ -431,8 +450,8 @@ GAMES.tank = (() => {
       missiles = missiles.filter(m => m.life > 0);
       // 勝ち負け
       if (roundOver === null && !ended) {
-        const alive = tanks.filter(t => t.alive);
-        if (alive.length <= 1) { endT += dt; if (endT > 1.4) { const al = tanks.filter(t => t.alive); roundOver = al.length ? al[0].i : -1; } }
+        const alive = tanks.filter(t => t.alive || t.respawnT > 0);
+        if (alive.length <= 1) { endT += dt; if (endT > 1.4) { const al = tanks.filter(t => t.alive || t.respawnT > 0); roundOver = al.length ? al[0].i : -1; } } else endT = 0;
       }
     }
     function treadMark(t) {
@@ -471,7 +490,7 @@ GAMES.tank = (() => {
       g.beginPath(); g.arc(t.x, t.y, 50, t.a + 0.6, t.a + TAU - 0.6); g.stroke(); g.restore();
       // 体力の点
       for (let i = 0; i < HPMAX; i++) {
-        const x = t.x - (HPMAX - 1) * 11 + i * 22, y = t.y - 62;
+        const sp = Math.min(22, 170 / HPMAX), x = t.x - (HPMAX - 1) * sp / 2 + i * sp, y = t.y - 62;
         g.beginPath(); g.arc(x, y, 7, 0, TAU); g.fillStyle = i < t.hp ? P_COL[t.i] : 'rgba(0,0,0,0.45)'; g.fill();
         g.lineWidth = 2; g.strokeStyle = '#fff'; g.stroke();
       }
@@ -548,21 +567,22 @@ GAMES.tank = (() => {
         const x0 = left ? 30 : W - 30, dir = left ? 1 : -1;
         const name = pname(opt, p);
         text(g, name, x0, 31, { size: 34, en: true, col: P_COL[p], align: left ? 'left' : 'right' });
-        for (let i = 0; i < HPMAX; i++) {
-          const hx = x0 + dir * (110 + i * 40);
+        let hx0 = 110;
+        if (LIVES > 1) { livesBadge(g, x0 + dir * 100, 30, left, IMG[TANK_IMG[p]], Math.max(0, t.lives), P_COL_LIGHT[p]); hx0 += 100; }
+        const hearts = HPMAX > 5 ? 1 : HPMAX;
+        for (let i = 0; i < hearts; i++) {
+          const hx = x0 + dir * (hx0 + i * 40);
           g.save(); g.translate(hx, 30); g.scale(1, 1);
           g.fillStyle = i < t.hp ? P_COL[p] : 'rgba(255,255,255,0.12)';
           g.beginPath(); g.moveTo(0, 12); g.bezierCurveTo(-26, -6, -10, -22, 0, -9); g.bezierCurveTo(10, -22, 26, -6, 0, 12); g.fill();
           g.restore();
         }
-        const sx = x0 + dir * (150 + HPMAX * 40);
+        if (HPMAX > 5) text(g, t.hp + '/' + HPMAX, x0 + dir * (hx0 + 28), 31, { size: 28, en: true, align: left ? 'left' : 'right' });
+        const sx = x0 + dir * (hx0 + 40 + (HPMAX > 5 ? 110 : HPMAX * 40));
         if (t.sp) { const im = IMG['it_' + t.sp.k]; if (im) g.drawImage(im, sx - 22, 8, 44, 44); text(g, '×' + t.sp.n, sx + dir * 40, 31, { size: 28, en: true, align: left ? 'left' : 'right' }); }
         if (t.shield > 0) { const im = IMG.it_shield; if (im) g.drawImage(im, sx + dir * 100 - 18, 12, 36, 36); }
         if (t.speedT > 0) { const im = IMG.it_speed; if (im) g.drawImage(im, sx + dir * 145 - 18, 12, 36, 36); }
-        for (let i = 0; i < game.rounds; i++) {
-          const rx = W / 2 + (left ? -1 : 1) * (150 + i * 34);
-          g.beginPath(); g.arc(rx, 30, 11, 0, TAU); g.fillStyle = M && i < M.score[p] ? P_COL[p] : 'rgba(255,255,255,0.14)'; g.fill(); g.strokeStyle = 'rgba(255,255,255,0.5)'; g.lineWidth = 2; g.stroke();
-        }
+        roundPips(g, game.rounds, M ? M.score[p] : 0, P_COL[p], i => W / 2 + (left ? -1 : 1) * (150 + i * 34), 30, 11);
       }
       const rem = Math.max(0, SUDDEN_T - roundT);
       if (SUDDEN_T) text(g, sudden ? 'サドンデス!' : Math.ceil(rem) + '', W / 2, 31, { size: sudden ? 30 : 40, en: !sudden, col: sudden || rem < 10 ? '#ff5050' : '#fff' });
@@ -572,22 +592,22 @@ GAMES.tank = (() => {
       const sw = (W - 220) / N;
       for (let p = 0; p < N; p++) {
         const t = tanks[p], x0 = 24 + p * sw;
-        g.globalAlpha = t.alive ? 1 : 0.4;
+        g.globalAlpha = t.alive || t.respawnT > 0 ? 1 : 0.4;
         roundRect(g, x0 - 8, 6, sw - 24, 48, 14); g.fillStyle = P_COL[p] + '22'; g.fill(); g.strokeStyle = P_COL[p] + '88'; g.lineWidth = 2; g.stroke();
         text(g, pname(opt, p), x0 + 8, 31, { size: 28, en: true, col: P_COL[p], align: 'left', maxW: 96 });
-        const hs = HPMAX > 3 ? 20 : 30;
-        for (let i = 0; i < HPMAX; i++) {
+        const hs = HPMAX > 3 ? 20 : 30, hearts = HPMAX > 5 ? 1 : HPMAX;
+        for (let i = 0; i < hearts; i++) {
           g.save(); g.translate(x0 + 128 + i * hs, 30); g.scale(hs / 40, hs / 40);
           g.fillStyle = i < t.hp ? P_COL[p] : 'rgba(255,255,255,0.12)';
           g.beginPath(); g.moveTo(0, 12); g.bezierCurveTo(-26, -6, -10, -22, 0, -9); g.bezierCurveTo(10, -22, 26, -6, 0, 12); g.fill(); g.restore();
         }
-        let ix = x0 + 138 + HPMAX * hs;
+        let ix = x0 + 138 + hearts * hs;
+        if (HPMAX > 5) { text(g, '' + t.hp, ix - 4, 31, { size: 22, en: true, align: 'left' }); ix += 30; }
+        if (LIVES > 1) { livesBadge(g, ix - 14, 30, true, IMG[TANK_IMG[p]], Math.max(0, t.lives), P_COL_LIGHT[p]); ix += 78; }
         if (t.sp) { const im = IMG['it_' + t.sp.k]; if (im) g.drawImage(im, ix - 18, 12, 36, 36); text(g, '×' + t.sp.n, ix + 22, 31, { size: 22, en: true, align: 'left' }); ix += 60; }
         if (t.shield > 0 && IMG.it_shield) { g.drawImage(IMG.it_shield, ix - 15, 15, 30, 30); ix += 34; }
-        for (let i = 0; i < game.rounds; i++) {
-          const rx = x0 + sw - 50 - (game.rounds - 1 - i) * 24;
-          g.beginPath(); g.arc(rx, 30, 8, 0, TAU); g.fillStyle = M && i < M.score[p] ? P_COL[p] : 'rgba(255,255,255,0.14)'; g.fill(); g.strokeStyle = 'rgba(255,255,255,0.5)'; g.lineWidth = 2; g.stroke();
-        }
+        const rn = game.rounds <= 3 ? game.rounds : 3;
+        roundPips(g, game.rounds, M ? M.score[p] : 0, P_COL[p], i => x0 + sw - 50 - (rn - 1 - i) * 24, 30, 8, 3);
         g.globalAlpha = 1;
       }
       const rem = Math.max(0, SUDDEN_T - roundT);
@@ -654,9 +674,10 @@ GAMES.tank = (() => {
   return {
     create, name: 'タンク・デュエル', counts: [2, 3, 4],
     rules: [
-      { key: 'rounds', label: '何ラウンド先取', opts: [[1, '1'], [2, '2'], [3, '3'], [5, '5']], def: 3 },
-      { key: 'hp', label: '体力', opts: [[1, '1'], [3, '3'], [5, '5']], def: 3 },
-      { key: 'bounce', label: 'たまが はねる回数', opts: [[0, 'なし'], [1, '1回'], [2, '2回'], [4, '4回']], def: 2 },
+      { key: 'rounds', label: '何ラウンド先取', num: [1, 9], unit: 'ラウンド', def: 3 },
+      { key: 'lives', label: '残機(ふっかつ できる)', num: [1, 9], unit: 'き', def: 1 },
+      { key: 'hp', label: '体力', num: [1, 10], def: 3 },
+      { key: 'bounce', label: 'たまが はねる回数', num: [0, 6], unit: '回', zero: 'なし', def: 2 },
       { key: 'items', label: 'アイテム', opts: [[0, 'なし'], [1, 'ふつう'], [2, 'たくさん']], def: 1 },
       { key: 'sudden', label: 'サドンデス', opts: [[45, '45秒'], [75, '75秒'], [120, '120秒'], [0, 'なし']], def: 75 },
     ],

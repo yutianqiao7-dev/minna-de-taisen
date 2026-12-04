@@ -11,7 +11,7 @@ GAMES.sumo = (() => {
     const P = new Particles();
     const N = opt.n;
     let cars, roundT, roundOver, endT, ringR, warned, lavaBlobs, crumbleT;
-    const RL = opt.rules || {}, R0 = RL.ring || 440, SHRINK_AT = RL.shrink ?? 22, POWER = RL.power || 1, WINS = RL.rounds || 3;
+    const RL = opt.rules || {}, R0 = RL.ring || 440, SHRINK_AT = RL.shrink ?? 22, POWER = RL.power || 1, WINS = RL.rounds || 3, LIVES = RL.lives || 1;
     const ais = opt.com.map(c => c ? comLevel(new SumoAI(), RL.com) : null);
 
     // 溶岩の光のかたまり(ゆっくり動く)
@@ -19,7 +19,7 @@ GAMES.sumo = (() => {
 
     const game = {
       title: 'おしだしアリーナ', sub: 'バンパーカーで ぶつかって、相手を溶岩に おとせ!', rounds: WINS, bgm: 'sumo',
-      rule: (N > 2 ? '最後まで リングに のこった人がラウンドの勝ち。' : '') + `先に${WINS}ラウンド取った人の勝ち!` + (SHRINK_AT ? '  とちゅうでリングが ちぢむよ' : ''),
+      rule: (N > 2 ? '最後まで リングに のこった人がラウンドの勝ち。' : '') + `先に${WINS}ラウンド取った人の勝ち!` + (SHRINK_AT ? '  とちゅうでリングが ちぢむよ' : '') + (LIVES > 1 ? `  残機${LIVES}(${LIVES - 1}回 ふっかつ できる)` : ''),
       help(p, cpu) {
         if (cpu) return [['COM', 'コンピューターが相手']];
         const K = KEY_LABEL[p];
@@ -31,7 +31,7 @@ GAMES.sumo = (() => {
         cars = Array.from({ length: N }, (_, i) => ({
           i, x: CX + Math.cos(angs[i]) * 250, y: CY + Math.sin(angs[i]) * 250, vx: 0, vy: 0,
           rot: angs[i] + Math.PI / 2 + Math.PI, alive: true, fallT: 0, dashT: 0, dashCool: 0, brace: false, braceG: 1,
-          sq: 0, sqAng: 0, hitT: 0, lastHitBy: -1, trail: [], edgeT: 0,
+          sq: 0, sqAng: 0, hitT: 0, lastHitBy: -1, trail: [], edgeT: 0, lives: LIVES, respawnT: 0, ghost: 0, dropT: 0,
         }));
         roundT = 0; roundOver = null; endT = 0; ringR = R0; warned = false; crumbleT = 0;
         P.clear();
@@ -81,6 +81,8 @@ GAMES.sumo = (() => {
       for (const c of cars) {
         c.hitT = Math.max(0, c.hitT - dt); c.sq = Math.max(0, c.sq - dt * 4);
         for (const t of c.trail) t.t += dt; c.trail = c.trail.filter(t => t.t < 0.3);
+        c.ghost = Math.max(0, c.ghost - dt); c.dropT = Math.max(0, c.dropT - dt);
+        if (!c.alive && c.respawnT > 0 && !ended) { c.respawnT -= dt; if (c.respawnT <= 0) respawnCar(c); }
         if (!c.alive) { if (c.fallT > 0) fallStep(c, dt); continue; }
         let inp = pads[c.i];
         if (ais[c.i]) inp = ais[c.i].think(dt, c, cars, ringR, { CX, CY, CR });
@@ -116,7 +118,7 @@ GAMES.sumo = (() => {
       }
       // ぶつかる
       for (let i = 0; i < N; i++) for (let j = i + 1; j < N; j++) {
-        const a = cars[i], b = cars[j]; if (!a.alive || !b.alive) continue;
+        const a = cars[i], b = cars[j]; if (!a.alive || !b.alive || a.ghost > 0 || b.ghost > 0) continue;
         let dx = b.x - a.x, dy = b.y - a.y, d = Math.hypot(dx, dy);
         if (d >= CR * 2 || d < 0.01) continue;
         const nx = dx / d, ny = dy / d;
@@ -145,14 +147,29 @@ GAMES.sumo = (() => {
       }
       // 勝ち負け
       if (roundOver === null && !ended) {
-        const alive = cars.filter(c => c.alive);
+        const alive = cars.filter(c => c.alive || c.respawnT > 0);
         if (alive.length <= 1) { endT += dt; if (endT > 1.6) roundOver = alive.length ? alive[0].i : -1; }
       }
     }
     function startFall(c) {
       c.alive = false; c.fallT = 0.0001; Audio2.sfx('death', 0.1);
+      c.lives--; c.respawnT = c.lives > 0 ? 2.3 : 0;
       const a = Math.atan2(c.y - CY, c.x - CX);
       c.vx = c.vx * 0.5 + Math.cos(a) * 120; c.vy = c.vy * 0.5 + Math.sin(a) * 120;
+    }
+    // 残機があれば リングの上に 空から おりてくる(しばらく すりぬけ)
+    function respawnCar(c) {
+      const foes = cars.filter(o => o !== c && o.alive);
+      let best = [CX, CY], bd = -1;
+      for (let k = 0; k < 24; k++) {
+        const a = rand(0, TAU), rr = rand(0, Math.max(0, ringR * 0.55)), x = CX + Math.cos(a) * rr, y = CY + Math.sin(a) * rr;
+        const d = foes.length ? Math.min(...foes.map(o => Math.hypot(o.x - x, o.y - y))) : 0;
+        if (d > bd) { bd = d; best = [x, y]; }
+      }
+      Object.assign(c, { x: best[0], y: best[1], vx: 0, vy: 0, alive: true, fallT: 0, splashed: false, respawnT: 0, ghost: 1.8, dropT: 0.45, dashT: 0, dashCool: 0.5, brace: false, braceG: 1, edgeT: 0, trail: [] });
+      c.rot = Math.atan2(CY - c.y, CX - c.x) + Math.PI / 2;
+      Audio2.sfx('land');
+      P.add({ kind: 'ring', x: c.x, y: c.y, size: 30, grow: 260, life: 0.4, col: P_COL_LIGHT[c.i], lw: 10 });
     }
     function fallStep(c, dt) {
       c.fallT += dt; c.x += c.vx * dt; c.y += c.vy * dt; c.vx *= Math.exp(-2 * dt); c.vy *= Math.exp(-2 * dt); c.rot += dt * 6;
@@ -211,6 +228,8 @@ GAMES.sumo = (() => {
       const im = IMG[CAR_IMG[c.i]]; if (!im) return;
       let s = CR * 2.22, alpha = 1, dark = 0;
       if (!c.alive) { if (c.splashed) return; const k = Math.min(1, c.fallT / 0.75); s *= 1 - k * 0.55; dark = k; }
+      if (c.alive && c.dropT > 0) s *= 1 + (c.dropT / 0.45) * 0.9;
+      if (c.alive && c.ghost > 0) alpha = Math.floor(c.ghost * 10) % 2 ? 0.45 : 0.8;
       // 影
       if (c.alive) { g.save(); g.globalAlpha = 0.45; g.drawImage(tinted(im, '#000', 6), c.x - s / 2 + 8, c.y - s / 2 + 14, s * 1.05, s * 1.05); g.restore(); }
       // 残像
@@ -260,13 +279,13 @@ GAMES.sumo = (() => {
       const slots = N === 2 ? [40, W - 420] : N === 3 ? [40, 680, W - 420] : [40, 470, W - 850, W - 420];
       for (let p = 0; p < N; p++) {
         const c = cars[p], x = slots[p];
-        g.globalAlpha = c.alive ? 1 : 0.4;
+        const live = c.alive || c.respawnT > 0;
+        g.globalAlpha = live ? 1 : 0.4;
         const im = IMG[CAR_IMG[p]]; if (im) g.drawImage(im, x, 8, 70, 70);
+        if (LIVES > 1 && live) { roundRect(g, x + 34, 56, 50, 28, 14); g.fillStyle = 'rgba(0,0,0,0.75)'; g.fill(); g.strokeStyle = P_COL[p]; g.lineWidth = 2; g.stroke(); text(g, '×' + Math.max(0, c.lives), x + 59, 71, { size: 22, en: true, col: '#fff', shadow: false }); }
         text(g, pname(opt, p), x + 84, 32, { size: 34, en: true, col: P_COL[p], align: 'left', maxW: 140 });
-        for (let i = 0; i < game.rounds; i++) {
-          g.beginPath(); g.arc(x + 98 + i * 34, 66, 11, 0, TAU); g.fillStyle = M && i < M.score[p] ? P_COL[p] : 'rgba(255,255,255,0.14)'; g.fill(); g.strokeStyle = 'rgba(255,255,255,0.5)'; g.lineWidth = 2; g.stroke();
-        }
-        if (!c.alive) text(g, 'OUT', x + 260, 44, { size: 34, en: true, col: '#ff8040' });
+        roundPips(g, game.rounds, M ? M.score[p] : 0, P_COL[p], i => x + 98 + i * 34, 66, 11);
+        if (!live) text(g, 'OUT', x + 260, 44, { size: 34, en: true, col: '#ff8040' });
         g.globalAlpha = 1;
       }
       const rem = Math.max(0, SHRINK_AT - roundT);
@@ -326,7 +345,8 @@ GAMES.sumo = (() => {
   return {
     create, name: 'おしだしアリーナ', counts: [2, 3, 4],
     rules: [
-      { key: 'rounds', label: '何ラウンド先取', opts: [[1, '1'], [2, '2'], [3, '3'], [5, '5']], def: 3 },
+      { key: 'rounds', label: '何ラウンド先取', num: [1, 9], unit: 'ラウンド', def: 3 },
+      { key: 'lives', label: '残機(ふっかつ できる)', num: [1, 9], unit: 'き', def: 1 },
       { key: 'ring', label: 'リングの大きさ', opts: [[340, 'せまい'], [440, 'ふつう'], [480, 'ひろい']], def: 440 },
       { key: 'shrink', label: 'リングがちぢむ', opts: [[10, '10秒後'], [22, '22秒後'], [40, '40秒後'], [0, 'ちぢまない']], def: 22 },
       { key: 'power', label: 'ぶつかる強さ', opts: [[0.8, 'やさしい'], [1, 'ふつう'], [1.35, 'はげしい']], def: 1 },
