@@ -1,8 +1,8 @@
 // ===== ゲーム4: おしだしアリーナ (溶岩の上の丸いリングで バンパーカーをぶつけ合う) =====
 'use strict';
 GAMES.sumo = (() => {
-  const CX = W / 2, CY = H / 2 + 46, R0 = 440, R_MIN = 190, CR = 50;
-  const SHRINK_AT = 22, SHRINK_LEN = 40;
+  const CX = W / 2, CY = H / 2 + 46, R_MIN = 190, CR = 50;
+  const SHRINK_LEN = 40;
   const ACC = 1300, DRAG = 2.6, DASH_V = 920, DASH_COOL = 1.1;
   const CAR_IMG = ['bump_red', 'bump_blue', 'bump_green', 'bump_yellow'];
   const START_ANG = { 2: [Math.PI, 0], 3: [Math.PI * 7 / 6, -Math.PI / 6, Math.PI / 2], 4: [Math.PI, 0, -Math.PI / 2, Math.PI / 2] };
@@ -11,14 +11,15 @@ GAMES.sumo = (() => {
     const P = new Particles();
     const N = opt.n;
     let cars, roundT, roundOver, endT, ringR, warned, lavaBlobs, crumbleT;
-    const ais = opt.com.map(c => c ? new SumoAI() : null);
+    const RL = opt.rules || {}, R0 = RL.ring || 440, SHRINK_AT = RL.shrink ?? 22, POWER = RL.power || 1, WINS = RL.rounds || 3;
+    const ais = opt.com.map(c => c ? comLevel(new SumoAI(), RL.com) : null);
 
     // 溶岩の光のかたまり(ゆっくり動く)
     lavaBlobs = Array.from({ length: 14 }, () => ({ x: rand(0, W), y: rand(0, H), r: rand(120, 300), ph: rand(0, TAU), sp: rand(0.4, 1.1) }));
 
     const game = {
-      title: 'おしだしアリーナ', sub: 'バンパーカーで ぶつかって、相手を溶岩に おとせ!', rounds: 3, bgm: 'sumo',
-      rule: (N > 2 ? '最後まで リングに のこった人がラウンドの勝ち。' : '') + '先に3ラウンド取った人の勝ち!  とちゅうでリングが ちぢむよ',
+      title: 'おしだしアリーナ', sub: 'バンパーカーで ぶつかって、相手を溶岩に おとせ!', rounds: WINS, bgm: 'sumo',
+      rule: (N > 2 ? '最後まで リングに のこった人がラウンドの勝ち。' : '') + `先に${WINS}ラウンド取った人の勝ち!` + (SHRINK_AT ? '  とちゅうでリングが ちぢむよ' : ''),
       help(p, cpu) {
         if (cpu) return [['COM', 'コンピューターが相手']];
         const K = KEY_LABEL[p];
@@ -58,7 +59,7 @@ GAMES.sumo = (() => {
       roundT += dt;
       P.update(dt); ambient(dt);
       // リングがちぢむ
-      if (roundT > SHRINK_AT && !ended) {
+      if (SHRINK_AT && roundT > SHRINK_AT && !ended) {
         if (!warned) { warned = true; Audio2.sfx('warn'); Audio2.sfx('crumble'); FX.shake(8, 0.5); game.warnT = 0; }
         const k = clamp((roundT - SHRINK_AT) / SHRINK_LEN, 0, 1);
         const nr = lerp(R0, R_MIN, k);
@@ -125,7 +126,7 @@ GAMES.sumo = (() => {
         b.x += nx * pen * ma / (ma + mb); b.y += ny * pen * ma / (ma + mb);
         const vn = (a.vx - b.vx) * nx + (a.vy - b.vy) * ny;
         if (vn <= 0) continue;
-        let J = 1.7 * vn / (1 / ma + 1 / mb);
+        let J = 1.7 * POWER * vn / (1 / ma + 1 / mb);
         const pa = a.dashT > 0 ? 1.3 : 1, pb = b.dashT > 0 ? 1.3 : 1;
         a.vx -= J / ma * nx * pb; a.vy -= J / ma * ny * pb;
         b.vx += J / mb * nx * pa; b.vy += J / mb * ny * pa;
@@ -201,7 +202,7 @@ GAMES.sumo = (() => {
       gr.addColorStop(0, 'rgba(255,240,210,0.10)'); gr.addColorStop(0.7, 'rgba(0,0,0,0)'); gr.addColorStop(1, 'rgba(40,10,0,0.35)');
       g.fillStyle = gr; g.beginPath(); g.arc(CX, CY, r, 0, TAU); g.fill();
       // ちぢんでいる最中は ふちが赤く光る
-      if (roundT > SHRINK_AT && ringR > R_MIN + 1) {
+      if (SHRINK_AT && roundT > SHRINK_AT && ringR > R_MIN + 1) {
         g.save(); g.globalCompositeOperation = 'lighter'; g.strokeStyle = `rgba(255,120,30,${0.35 + 0.25 * Math.sin(performance.now() / 90)})`; g.lineWidth = 8;
         g.beginPath(); g.arc(CX, CY, r - 4, 0, TAU); g.stroke(); g.restore();
       }
@@ -269,7 +270,8 @@ GAMES.sumo = (() => {
         g.globalAlpha = 1;
       }
       const rem = Math.max(0, SHRINK_AT - roundT);
-      if (rem > 0) text(g, Math.ceil(rem) + '', W / 2, 46, { size: 46, en: true, col: rem < 5 ? '#ff7040' : '#fff' });
+      if (!SHRINK_AT) { }
+      else if (rem > 0) text(g, Math.ceil(rem) + '', W / 2, 46, { size: 46, en: true, col: rem < 5 ? '#ff7040' : '#fff' });
       else text(g, 'リング しゅくしょう中', W / 2, 46, { size: 32, col: '#ffb060' });
     }
     game.dbg = () => ({ cars, ringR, roundT });
@@ -316,10 +318,18 @@ GAMES.sumo = (() => {
       // 少しゆらす
       o.x += Math.cos(this.wob * 1.7) * 0.15; o.y += Math.sin(this.wob * 1.3) * 0.15;
       const fdist = dist(f.x, f.y, me.x, me.y);
-      if (aligned && fdist < 300 && me.dashCool <= 0 && Math.random() < dt * 4) { o.pa = true; o.x = Math.cos(toF); o.y = Math.sin(toF); }
+      if (aligned && fdist < 300 && me.dashCool <= 0 && Math.random() < dt * (this.strong ? 9 : 4)) { o.pa = true; o.x = Math.cos(toF); o.y = Math.sin(toF); }
       for (const ff of foes) if (ff.dashT > 0 && dist(ff.x, ff.y, me.x, me.y) < 220 && myD > R * 0.45 && me.braceG > 0.3) o.b = true;
       return o;
     }
   }
-  return { create, name: 'おしだしアリーナ', counts: [2, 3, 4] };
+  return {
+    create, name: 'おしだしアリーナ', counts: [2, 3, 4],
+    rules: [
+      { key: 'rounds', label: '何ラウンド先取', opts: [[1, '1'], [2, '2'], [3, '3'], [5, '5']], def: 3 },
+      { key: 'ring', label: 'リングの大きさ', opts: [[340, 'せまい'], [440, 'ふつう'], [480, 'ひろい']], def: 440 },
+      { key: 'shrink', label: 'リングがちぢむ', opts: [[10, '10秒後'], [22, '22秒後'], [40, '40秒後'], [0, 'ちぢまない']], def: 22 },
+      { key: 'power', label: 'ぶつかる強さ', opts: [[0.8, 'やさしい'], [1, 'ふつう'], [1.35, 'はげしい']], def: 1 },
+    ],
+  };
 })();

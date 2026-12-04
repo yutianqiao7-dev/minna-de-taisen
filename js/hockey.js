@@ -2,18 +2,20 @@
 'use strict';
 GAMES.hockey = (() => {
   const X0 = 170, X1 = W - 170, Y0 = 190, Y1 = 1000, MX = W / 2, MY = (Y0 + Y1) / 2;
-  const GOAL_H = 165, MR = 56, PR = 34, MAXV = 3000;
+  const MR = 56, PR = 34;
   const MALLET_IMG = ['mallet_red', 'mallet_blue'];
 
   function create(opt) {
     const P = new Particles();
     let mal, puck, roundOver, goalT, scorer, layer, bg, railFlash, lastHit, serveSide;
-    const ais = opt.com.map(c => c ? new HockeyAI() : null);
+    const RL = opt.rules || {}, GOAL_H = RL.goal || 165, PTS = RL.rounds || 7;
+    const MAXV = [2100, 3000, 3800][RL.speed ?? 1], FRIC = [0.9, 0.3, 0.12][RL.speed ?? 1];
+    const ais = opt.com.map(c => c ? comLevel(new HockeyAI(), RL.com) : null);
 
     const game = {
-      title: 'エアホッケー', sub: 'マレットで パックを打って 相手のゴールへ!', rounds: 7, bgm: 'hockey', introLen: 1.3, roundEndLen: 2.2,
+      title: 'エアホッケー', sub: 'マレットで パックを打って 相手のゴールへ!', rounds: PTS, bgm: 'hockey', introLen: 1.3, roundEndLen: 2.2,
       introSub: 'FACE OFF',
-      rule: '先に7点取ったほうの勝ち!  かべに当てて ななめから ねらおう',
+      rule: `先に${PTS}点取ったほうの勝ち!  かべに当てて ななめから ねらおう`,
       introLabel(M) { return `${M.score[0]} - ${M.score[1]}`; },
       roundLabel(w) { return 'GOAL!!'; },
       help(p, cpu) {
@@ -119,7 +121,7 @@ GAMES.hockey = (() => {
       if (puck.on) {
         const n = 8, h = dt / n;
         for (let k = 0; k < n; k++) puckStep(h, ended);
-        puck.vx *= Math.exp(-0.3 * dt); puck.vy *= Math.exp(-0.3 * dt);
+        puck.vx *= Math.exp(-FRIC * dt); puck.vy *= Math.exp(-FRIC * dt);
         puck.a += puck.va * dt; puck.va *= Math.exp(-0.8 * dt);
         puck.trail.push([puck.x, puck.y]); if (puck.trail.length > 12) puck.trail.shift();
         const sp = Math.hypot(puck.vx, puck.vy);
@@ -258,7 +260,7 @@ GAMES.hockey = (() => {
       const inMine = side ? pk.x > MX : pk.x < MX;
       const toward = pk.vx * dir < -150;
       this.re -= dt; this.errT -= dt;
-      if (this.errT <= 0) { this.errT = rand(0.4, 1.0); this.err = rand(-1, 1) * rand(50, 150); } // ときどき読みをまちがえる
+      if (this.errT <= 0) { this.errT = rand(0.4, 1.0); this.err = rand(-1, 1) * rand(50, 150) * (this.strong ? 0.35 : 1); } // ときどき読みをまちがえる
       let tx, ty;
       if (toward) {
         // 守り: ゴール前の線で パックの来る場所を予想
@@ -285,10 +287,17 @@ GAMES.hockey = (() => {
         tx = homeX; ty = MY + (pk.y - MY) * 0.45;
       }
       const dx = tx - me.x, dy = ty - me.y, d = Math.hypot(dx, dy);
-      const k = Math.min(1, d / 50) * 0.8;
+      const k = Math.min(1, d / 50) * (this.strong ? 1 : 0.8);
       o.x = d ? dx / d * k : 0; o.y = d ? dy / d * k : 0;
       return o;
     }
   }
-  return { create, name: 'エアホッケー', counts: [2] };
+  return {
+    create, name: 'エアホッケー', counts: [2],
+    rules: [
+      { key: 'rounds', label: '何点先取', opts: [[3, '3点'], [5, '5点'], [7, '7点'], [10, '10点']], def: 7 },
+      { key: 'goal', label: 'ゴールの大きさ', opts: [[120, 'せまい'], [165, 'ふつう'], [230, 'ひろい']], def: 165 },
+      { key: 'speed', label: 'パックの速さ', opts: [[0, 'ゆっくり'], [1, 'ふつう'], [2, 'はやい']], def: 1 },
+    ],
+  };
 })();

@@ -1,7 +1,7 @@
 // ===== ゲーム5: グランプリ・レース (真上から見たレース、3周で先にゴール) =====
 'use strict';
 GAMES.race = (() => {
-  const ROAD = 150, HALF = ROAD / 2, CAR_R = 25, LAPS = 3, STEP = 8;
+  const ROAD = 150, HALF = ROAD / 2, CAR_R = 25, STEP = 8;
   const CAR_IMG = ['car_red', 'car_blue', 'car_green', 'car_yellow'];
   // コースの中心線(なめらかな曲線でつなぐ点)
   const TRACKS = [
@@ -38,7 +38,8 @@ GAMES.race = (() => {
     const P = new Particles();
     const N = opt.n;
     let track, S, cars, roundT, roundOver, endT, layer, decal, decalG, obstacles, pads, finishOrder, finalLapShown, leaderLap, bannerT, bannerS;
-    const ais = opt.com.map(c => c ? new RaceAI() : null);
+    const RL = opt.rules || {}, LAPS = RL.laps || 3, WINS = RL.rounds || 2, NITRO = RL.nitro ?? 1, COURSE = RL.course || 0;
+    const ais = opt.com.map(c => c ? comLevel(new RaceAI(), RL.com) : null);
     const asphalt = (() => {
       const c = makeCanvas(256, 256), g = c.getContext('2d');
       g.fillStyle = '#3b3e44'; g.fillRect(0, 0, 256, 256);
@@ -48,8 +49,8 @@ GAMES.race = (() => {
     })();
 
     const game = {
-      title: 'グランプリ・レース', sub: '3周を さきに走りきった人の勝ち!', rounds: 2, bgm: 'race',
-      rule: '2レース先に勝った人の優勝!  ドリフトで ニトロを ためよう',
+      title: 'グランプリ・レース', sub: `${LAPS}周を さきに走りきった人の勝ち!`, rounds: WINS, bgm: 'race',
+      rule: (WINS > 1 ? `${WINS}レース先に勝った人の優勝!` : '1レース勝負!') + (NITRO ? '  ドリフトで ニトロを ためよう' : '  ニトロなし'),
       help(p, cpu) {
         if (cpu) return [['COM', 'コンピューターが相手']];
         const K = KEY_LABEL[p];
@@ -57,14 +58,14 @@ GAMES.race = (() => {
       },
       portrait(g, p, x, y) { const im = IMG[CAR_IMG[p]]; if (im) { g.save(); g.translate(x, y); g.rotate(Math.PI / 2); g.drawImage(im, -im.width * 0.32, -im.height * 0.32, im.width * 0.64, im.height * 0.64); g.restore(); } },
       resetRound(n) {
-        track = TRACKS[(opt.mapSeed + Math.max(0, n - 1)) % TRACKS.length];
+        track = COURSE ? TRACKS[COURSE - 1] : TRACKS[(opt.mapSeed + Math.max(0, n - 1)) % TRACKS.length];
         S = catmull(track);
         buildLayer();
         // スタート位置: ゴールラインの少し手前に2列
         cars = Array.from({ length: N }, (_, i) => {
           const back = 46 + Math.floor(i / 2) * 9 + (i % 2) * 4, idx = (S.length - back) % S.length, s = S[idx];
           const side = (i % 2 ? 1 : -1) * 36;
-          return { i, x: s.x + s.nx * side, y: s.y + s.ny * side, a: s.a, vx: 0, vy: 0, idx, lap: 0, nitro: 1, nitroT: 0, drift: false, driftT: 0, padT: 0, offT: 0, wrongT: 0, done: false, place: i + 1, hitT: 0, stuckT: 0, flash: 0 };
+          return { i, x: s.x + s.nx * side, y: s.y + s.ny * side, a: s.a, vx: 0, vy: 0, idx, lap: 0, nitro: [0, 1, 3][NITRO], nitroT: 0, drift: false, driftT: 0, padT: 0, offT: 0, wrongT: 0, done: false, place: i + 1, hitT: 0, stuckT: 0, flash: 0 };
         });
         roundT = 0; roundOver = null; endT = 0; finishOrder = []; finalLapShown = false; leaderLap = 0; bannerT = 0; bannerS = '';
         P.clear();
@@ -186,7 +187,7 @@ GAMES.race = (() => {
         c.nitroT = Math.max(0, c.nitroT - dt); c.padT = Math.max(0, c.padT - dt);
         if (inp.pa && c.nitro >= 1 && c.nitroT <= 0 && !c.done) { c.nitro -= 1; c.nitroT = 1.3; Audio2.sfx('nitro'); c.flash = 0.2; FX.shake(5, 0.2); }
         const boost = c.nitroT > 0 || c.padT > 0;
-        const vmax = (onRoad ? 600 : 250) * (boost ? 1.45 : 1) * (ais[c.i] ? ais[c.i].speedK : 1);
+        const vmax = (onRoad ? 600 : 250) * (boost ? 1.45 : 1) * (ais[c.i] ? (ais[c.i].strong ? 1 : ais[c.i].speedK) : 1);
         const acc = boost ? 1500 : 820;
         fwd += acc * thr * dt;
         if (fwd > vmax) fwd = lerp(fwd, vmax, 1 - Math.exp(-(onRoad ? 2.5 : 5) * dt));
@@ -196,7 +197,7 @@ GAMES.race = (() => {
         c.x += c.vx * dt; c.y += c.vy * dt;
         // ドリフトでニトロがたまる
         if (c.drift && Math.abs(lat) > 60) {
-          c.driftT += dt; c.nitro = Math.min(3, c.nitro + dt * 0.42);
+          c.driftT += dt; c.nitro = Math.min(3, c.nitro + dt * [0, 0.42, 0.84][NITRO]);
           if (Math.random() < 0.6) for (const sd of [-1, 1]) P.add({ kind: 'spark', x: c.x - fx * 26 + fy * sd * 14, y: c.y - fy * 26 - fx * sd * 14, vx: -c.vx * 0.3 + rand(-80, 80), vy: -c.vy * 0.3 + rand(-80, 80), size: 2.5, life: 0.25, col: c.driftT > 1 ? '#7ac8ff' : '#ffd070' });
           skid(c, 0.08);
           if (Math.random() < dt * 6) Audio2.sfx('skid', 0.12);
@@ -357,8 +358,8 @@ GAMES.race = (() => {
         text(g, c.done ? 'GOAL' : `LAP ${clamp(c.lap, 1, LAPS)}/${LAPS}`, x + 112, 62, { size: 24, en: true, col: '#fff', align: 'left' });
         // ニトロ
         const nx = x + 250;
-        text(g, 'N2O', nx, 28, { size: 16, en: true, col: '#9cc' , align: 'left' });
-        for (let k = 0; k < 3; k++) {
+        if (NITRO) text(g, 'N2O', nx, 28, { size: 16, en: true, col: '#9cc' , align: 'left' });
+        for (let k = 0; k < (NITRO ? 3 : 0); k++) {
           const f = clamp(c.nitro - k, 0, 1);
           roundRect(g, nx + k * 30, 42, 24, 26, 5); g.fillStyle = 'rgba(255,255,255,0.12)'; g.fill();
           if (f > 0) { roundRect(g, nx + k * 30, 42 + 26 * (1 - f), 24, 26 * f, 5); g.fillStyle = f >= 1 ? '#ff8a20' : '#a05a20'; g.fill(); }
@@ -401,5 +402,13 @@ GAMES.race = (() => {
       return o;
     }
   }
-  return { create, name: 'グランプリ・レース', counts: [2, 3, 4] };
+  return {
+    create, name: 'グランプリ・レース', counts: [2, 3, 4],
+    rules: [
+      { key: 'rounds', label: '何レース先取', opts: [[1, '1'], [2, '2'], [3, '3']], def: 2 },
+      { key: 'laps', label: '何周', opts: [[1, '1周'], [2, '2周'], [3, '3周'], [5, '5周']], def: 3 },
+      { key: 'course', label: 'コース', opts: [[0, 'じゅんばん'], [1, 'コース1'], [2, 'コース2'], [3, 'コース3']], def: 0 },
+      { key: 'nitro', label: 'ニトロ', opts: [[0, 'なし'], [1, 'ふつう'], [2, 'たっぷり']], def: 1 },
+    ],
+  };
 })();

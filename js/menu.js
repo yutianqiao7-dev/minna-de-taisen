@@ -9,7 +9,7 @@ const MENU_GAMES = [
   { id: 'hockey', name: 'エアホッケー', desc: 'パックを 打ちあう 2人用', col: '#c08aff' },
 ];
 const Menu = {
-  sel: 0, n: 2, com: 0, row: 0, t: 0, sparks: new Particles(), hover: -1, mapSeed: 0,
+  sel: 0, n: 2, com: 0, row: 0, t: 0, sparks: new Particles(), hover: -1, mapSeed: 0, ed: null,
   enter() { this.t = 0; },
   counts(i) { return GAMES[MENU_GAMES[i].id].counts || [2]; },
   // 選んでいるゲームで実際に使う人数と COM の数
@@ -25,6 +25,7 @@ const Menu = {
       const p = randi(0, 3);
       S.add({ kind: 'glow', x: rand(0, W), y: H + 20, vx: rand(-40, 40), vy: rand(-220, -90), size: rand(4, 12), life: rand(2.5, 5), col: P_COL[p], alpha: 0.8 });
     }
+    if (this.ed) { this.updateEditor(dt); mouse.moved = false; return; }
     const d = anyDir();
     if (d) {
       Audio2.sfx('move');
@@ -36,7 +37,7 @@ const Menu = {
         if (d === 'up' && r === 1) this.sel -= 3;
       } else {
         if (d === 'up') this.row--;
-        if (d === 'down' && this.row < 2) this.row++;
+        if (d === 'down' && this.row < 3) this.row++;
         if (this.row === 1 && (d === 'left' || d === 'right')) this.n = clamp(this.n + (d === 'left' ? -1 : 1), 2, 4);
         if (this.row === 2 && (d === 'left' || d === 'right')) this.com = clamp(this.com + (d === 'left' ? -1 : 1), 0, this.eff().n - 1);
       }
@@ -48,16 +49,104 @@ const Menu = {
     const inR = ([x, y, w, h]) => mx > x && mx < x + w && my > y && my < y + h;
     for (let i = 0; i < 6; i++) if (inR(this.cardRect(i))) this.hover = i;
     let nHover = -1, cHover = -1;
+    const rHover = inR(this.rRect());
     for (let k = 0; k < 3; k++) if (inR(this.nRect(k))) nHover = k + 2;
     for (let k = 0; k < 4; k++) if (inR(this.cRect(k))) cHover = k;
     if (mouse.click || touch.any) {
-      if (nHover > 0) { this.n = nHover; this.row = 1; Audio2.sfx('move'); }
+      if (rHover) { this.row = 3; this.openEditor(); }
+      else if (nHover > 0) { this.n = nHover; this.row = 1; Audio2.sfx('move'); }
       else if (cHover >= 0) { if (cHover < this.eff().n) { this.com = cHover; this.row = 2; Audio2.sfx('move'); } }
       else if (this.hover >= 0) { this.row = 0; if (this.sel === this.hover || touch.any) this.go(this.hover); else { this.sel = this.hover; Audio2.sfx('move'); } }
       touch.any = false;
     } else if (mouse.moved && this.hover >= 0 && this.hover !== this.sel) { this.sel = this.hover; Audio2.sfx('move'); }
     mouse.moved = false;
-    if (anyPressed()) this.go(this.sel);
+    if (anyPressed()) { if (this.row === 3) this.openEditor(); else this.go(this.sel); }
+  },
+  // ---- ルール設定の画面 ----
+  openEditor() {
+    const id = MENU_GAMES[this.sel].id;
+    this.ed = { id, R: loadRules(id), row: 0, t: 0, btn: 1 };
+    Audio2.sfx('ok'); touch.any = false; mouse.click = false;
+  },
+  closeEditor() { saveRules(this.ed.id, this.ed.R); this.ed = null; Audio2.sfx('ok'); touch.any = false; },
+  edDefs() { return ruleDefs(this.ed.id); },
+  edLayout() {
+    const defs = this.edDefs(), rh = 86, h = 215 + defs.length * rh + 125, y0 = (H - h) / 2;
+    return { defs, rh, y0, h, x0: 250, w: W - 500, rowY: i => y0 + 205 + i * rh, btnY: y0 + h - 78 };
+  },
+  pillRect(i, k) { const L = this.edLayout(); return [L.x0 + 560 + k * 214, L.rowY(i) - 32, 200, 64]; },
+  edBtnRect(k) { const L = this.edLayout(); return [W / 2 + (k ? 30 : -430), L.btnY - 40, 400, 80]; },
+  setRule(i, k) {
+    const E = this.ed, d = this.edDefs()[i], o = d.opts[k];
+    if (!o || E.R[d.key] === o[0]) return;
+    E.R[d.key] = o[0]; saveRules(E.id, E.R); Audio2.sfx('move');
+  },
+  edReset() { this.ed.R = defaultRules(this.ed.id); saveRules(this.ed.id, this.ed.R); Audio2.sfx('ok'); },
+  updateEditor(dt) {
+    const E = this.ed, defs = this.edDefs(), nr = defs.length + 1;
+    E.t += dt;
+    const back = pressedKeys.has('Escape') || pressedKeys.has('Backspace') || pads.some(p => p.pb || p.start);
+    if (back && E.t > 0.2) { this.closeEditor(); return; }
+    const d = anyDir();
+    if (d) {
+      if (d === 'up') { E.row = (E.row + nr - 1) % nr; Audio2.sfx('move'); }
+      if (d === 'down') { E.row = (E.row + 1) % nr; Audio2.sfx('move'); }
+      if (d === 'left' || d === 'right') {
+        const s = d === 'left' ? -1 : 1;
+        if (E.row < defs.length) {
+          const df = defs[E.row], k = df.opts.findIndex(o => o[0] === E.R[df.key]);
+          this.setRule(E.row, clamp(k + s, 0, df.opts.length - 1));
+        } else { E.btn = s < 0 ? 0 : 1; Audio2.sfx('move'); }
+      }
+    }
+    const mx = touch.any ? touch.tapPos[0] : mouse.x, my = touch.any ? touch.tapPos[1] : mouse.y;
+    const inR = ([x, y, w, h]) => mx > x && mx < x + w && my > y && my < y + h;
+    if ((mouse.click || touch.any) && E.t > 0.15) {
+      touch.any = false;
+      for (let i = 0; i < defs.length; i++) for (let k = 0; k < defs[i].opts.length; k++) if (inR(this.pillRect(i, k))) { E.row = i; this.setRule(i, k); return; }
+      if (inR(this.edBtnRect(0))) { E.row = defs.length; E.btn = 0; this.edReset(); return; }
+      if (inR(this.edBtnRect(1))) { this.closeEditor(); return; }
+      const L = this.edLayout();
+      if (!inR([L.x0, L.y0, L.w, L.h])) { this.closeEditor(); return; }
+    }
+    if (anyPressed() && E.t > 0.2) {
+      if (E.row < defs.length) { const df = defs[E.row], k = df.opts.findIndex(o => o[0] === E.R[df.key]); this.setRule(E.row, (k + 1) % df.opts.length); }
+      else if (E.btn === 0) this.edReset();
+      else this.closeEditor();
+    }
+  },
+  drawEditor(g) {
+    const E = this.ed, L = this.edLayout(), G = MENU_GAMES[this.sel], t = this.t;
+    const a = Math.min(1, E.t * 6);
+    g.save(); g.globalAlpha = a;
+    g.fillStyle = 'rgba(3,4,10,0.78)'; g.fillRect(0, 0, W, H);
+    panel(g, L.x0, L.y0, L.w, L.h, { r: 30, border: G.col, lw: 4, top: 'rgba(28,32,56,0.98)', bot: 'rgba(12,14,28,0.98)' });
+    text(g, G.name + ' の ルール', W / 2, L.y0 + 70, { size: 60, col: G.col, stroke: 8, strokeCol: '#0a0a14', maxW: L.w - 80 });
+    text(g, '自分たちで 好きな決まりに かえられるよ(かえた決まりは おぼえておく)', W / 2, L.y0 + 138, { size: 26, col: 'rgba(255,255,255,0.7)', shadow: false });
+    L.defs.forEach((d, i) => {
+      const y = L.rowY(i), on = E.row === i;
+      if (on) { roundRect(g, L.x0 + 30, y - 40, L.w - 60, 80, 22); g.fillStyle = 'rgba(255,230,120,0.10)'; g.fill(); g.strokeStyle = 'rgba(255,230,120,' + (0.55 + 0.35 * Math.sin(t * 6)) + ')'; g.lineWidth = 3; g.stroke(); }
+      const changed = E.R[d.key] !== d.def;
+      text(g, d.label, L.x0 + 70, y, { size: 36, col: '#fff', align: 'left', maxW: 470 });
+      if (changed) { g.beginPath(); g.arc(L.x0 + 52, y, 7, 0, TAU); g.fillStyle = '#ffd24a'; g.fill(); }
+      d.opts.forEach((o, k) => {
+        const [x, yy, w, h] = this.pillRect(i, k), sel = E.R[d.key] === o[0];
+        roundRect(g, x, yy, w, h, 32);
+        g.fillStyle = sel ? G.col : 'rgba(255,255,255,0.07)'; g.fill();
+        g.lineWidth = 3; g.strokeStyle = sel ? '#fff' : 'rgba(255,255,255,0.25)'; g.stroke();
+        text(g, o[1] + (o[0] === d.def && !sel ? '' : ''), x + w / 2, yy + h / 2 + 2, { size: 30, col: sel ? '#14101e' : '#fff', shadow: !sel, maxW: w - 20 });
+        if (o[0] === d.def) text(g, 'ふだん', x + w / 2, yy - 6, { size: 15, col: 'rgba(255,255,255,0.55)', shadow: false });
+      });
+    });
+    ['ふだんの ルールに もどす', 'けってい'].forEach((s, k) => {
+      const [x, y, w, h] = this.edBtnRect(k), on = E.row === L.defs.length && E.btn === k;
+      roundRect(g, x, y, w, h, 40);
+      g.fillStyle = on ? (k ? '#ffd24a' : '#ff6a8a') : 'rgba(255,255,255,0.1)'; g.fill();
+      g.lineWidth = 3; g.strokeStyle = on ? '#fff' : 'rgba(255,255,255,0.4)'; g.stroke();
+      text(g, s, x + w / 2, y + h / 2 + 2, { size: 34, col: on ? '#1a1200' : '#fff', shadow: !on });
+    });
+    g.restore();
+    text(g, '上下: えらぶ    左右 / F / Enter: かえる    G / Esc: もどる    マウス・タッチもOK', W / 2, 1056, { size: 22, col: 'rgba(255,255,255,0.55)', shadow: false });
   },
   go(i) {
     Audio2.sfx('ok');
@@ -66,8 +155,9 @@ const Menu = {
     App.startGame(MENU_GAMES[i].id, { n, com: Array.from({ length: n }, (_, p) => p >= n - com), mapSeed: this.mapSeed });
   },
   cardRect(i) { const w = 540, h = 330, gx = 40, x0 = (W - (w * 3 + gx * 2)) / 2; return [x0 + (i % 3) * (w + gx), 178 + Math.floor(i / 3) * (h + 24), w, h]; },
-  nRect(k) { return [420 + k * 150, 900, 136, 76]; },
-  cRect(k) { return [1150 + k * 150, 900, 136, 76]; },
+  nRect(k) { return [270 + k * 140, 900, 126, 76]; },
+  cRect(k) { return [810 + k * 140, 900, 126, 76]; },
+  rRect() { return [1440, 896, 420, 84]; },
   draw(g) {
     const t = this.t;
     if (IMG.title_bg) { g.drawImage(IMG.title_bg, 0, 0, W, H); g.fillStyle = 'rgba(5,6,14,0.55)'; g.fillRect(0, 0, W, H); }
@@ -81,20 +171,29 @@ const Menu = {
     // 人数と COM
     const E = this.eff(), cs = this.counts(this.sel);
     const rowGlow = (r, x, w) => { if (this.row === r) { roundRect(g, x, 888, w, 100, 30); g.strokeStyle = 'rgba(255,230,120,' + (0.55 + 0.35 * Math.sin(t * 6)) + ')'; g.lineWidth = 4; g.stroke(); } };
-    rowGlow(1, 220, 660); rowGlow(2, 950, 780);
-    text(g, 'にんずう', 320, 938, { size: 36, col: '#fff' });
+    rowGlow(1, 110, 580); rowGlow(2, 700, 690);
+    text(g, 'にんずう', 185, 938, { size: 36, col: '#fff' });
     for (let k = 0; k < 3; k++) {
       const [x, y, w, h] = this.nRect(k), n = k + 2, ok = cs.includes(n), on = E.n === n, want = this.n === n;
       roundRect(g, x, y, w, h, 38); g.fillStyle = on ? '#ff4d8a' : want ? 'rgba(255,77,138,0.25)' : 'rgba(255,255,255,0.08)'; g.fill();
       g.lineWidth = 3; g.strokeStyle = on ? '#fff' : 'rgba(255,255,255,0.3)'; g.stroke();
       text(g, n + '人', x + w / 2, y + h / 2 + 2, { size: 38, col: '#fff', alpha: ok ? 1 : 0.3 });
     }
-    text(g, 'COM', 1060, 938, { size: 36, en: true, col: '#fff' });
+    text(g, 'COM', 752, 938, { size: 36, en: true, col: '#fff' });
     for (let k = 0; k < 4; k++) {
       const [x, y, w, h] = this.cRect(k), ok = k < E.n, on = E.com === k;
       roundRect(g, x, y, w, h, 38); g.fillStyle = on ? '#7a4dff' : 'rgba(255,255,255,0.08)'; g.fill();
       g.lineWidth = 3; g.strokeStyle = on ? '#fff' : 'rgba(255,255,255,0.3)'; g.stroke();
       text(g, k ? k + '人' : 'なし', x + w / 2, y + h / 2 + 2, { size: 36, col: '#fff', alpha: ok ? 1 : 0.25 });
+    }
+    // ルール設定ボタン
+    {
+      const [x, y, w, h] = this.rRect(), on = this.row === 3, id = MENU_GAMES[this.sel].id, ch = changedRules(id, loadRules(id)).length;
+      if (on) { g.save(); g.globalCompositeOperation = 'lighter'; g.globalAlpha = 0.5; g.drawImage(glowSprite('#ffd24a'), x - 60, y - 60, w + 120, h + 120); g.restore(); }
+      roundRect(g, x, y, w, h, 42); g.fillStyle = on ? '#ffd24a' : 'rgba(255,210,74,0.16)'; g.fill();
+      g.lineWidth = on ? 4 : 3; g.strokeStyle = on ? '#fff' : 'rgba(255,210,74,0.7)'; g.stroke();
+      text(g, '⚙ ルールを きめる', x + w / 2, y + h / 2 - (ch ? 10 : 0), { size: 36, col: on ? '#1a1200' : '#ffe9a8', shadow: !on });
+      if (ch) text(g, ch + 'こ かえてあるよ', x + w / 2, y + h / 2 + 26, { size: 20, col: on ? '#3a2800' : '#ffd24a', shadow: false });
     }
     // だれが どのキーか
     const humans = E.n - E.com;
@@ -102,6 +201,7 @@ const Menu = {
     for (let p = 0; p < E.n; p++) who.push(p < humans ? `${P_NAME[p]}: ${KEY_LABEL[p].move} / ${KEY_LABEL[p].a} / ${KEY_LABEL[p].b}` : `${P_NAME[p]}: COM`);
     text(g, who.join('     '), W / 2, 1022, { size: 22, col: 'rgba(255,255,255,0.75)', shadow: false, maxW: W - 80 });
     text(g, '矢印・WASD: えらぶ    F / . / Enter: スタート    ゲームパッド・マウス・タッチもOK', W / 2, 1056, { size: 20, col: 'rgba(255,255,255,0.45)', shadow: false });
+    if (this.ed) this.drawEditor(g);
   },
   drawCard(g, i) {
     const [x, y, w, h] = this.cardRect(i), on = this.sel === i, G = MENU_GAMES[i], t = this.t;
@@ -120,6 +220,11 @@ const Menu = {
     const cs = this.counts(i), badge = cs.length === 1 ? cs[0] + '人' : cs.join('/') + '人';
     roundRect(g, w - 150, 24, 126, 40, 20); g.fillStyle = 'rgba(0,0,0,0.65)'; g.fill();
     text(g, badge, w - 87, 45, { size: 24, col: '#fff', shadow: false });
+    const chg = changedRules(G.id, loadRules(G.id));
+    if (chg.length) {
+      roundRect(g, 24, 24, 200, 40, 20); g.fillStyle = 'rgba(255,210,74,0.92)'; g.fill();
+      text(g, 'ルール かえてるよ', 124, 45, { size: 20, col: '#2a1a00', shadow: false });
+    }
     text(g, G.name, w / 2, 268, { size: 42, col: on ? G.col : '#fff', maxW: w - 30 });
     text(g, G.desc, w / 2, 308, { size: 24, col: '#cdd6f0', shadow: false, maxW: w - 30 });
     g.restore();

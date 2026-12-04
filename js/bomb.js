@@ -2,7 +2,7 @@
 'use strict';
 GAMES.bomb = (() => {
   const COLS = 15, ROWS = 11, TW = 112, TH = 72, OX = (W - COLS * TW) / 2, OY = 206;
-  const FUSE = 2.5, FLAME_T = 0.6, SUDDEN_AT = 90;
+  const FUSE = 2.5, FLAME_T = 0.6;
   const ITEM_KINDS = ['fire', 'bomb', 'speed', 'kick'];
   const ITEM_COL = { fire: '#ff5a2a', bomb: '#4a8cff', speed: '#ffd23a', kick: '#b45cff' };
   const ITEM_NAME = { fire: '火力アップ', bomb: 'ボム+1', speed: 'スピード', kick: 'キック' };
@@ -11,7 +11,8 @@ GAMES.bomb = (() => {
     const P = new Particles();
     let grid, items, bombs, flames, players, roundT, roundOver, endT, sudden, fallQ, fallT, falling, floorLayer;
     const N = opt.n, PRE = ['r_', 'b_', 'g_', 'y_'];
-    const ais = opt.com.map(c => c ? new BombAI() : null);
+    const R = opt.rules || {}, SUDDEN_AT = R.sudden ?? 90, ITEMS_ON = R.items ?? 1;
+    const ais = opt.com.map(c => c ? comLevel(new BombAI(), R.com) : null);
     const nearestFoe = me => { let best = null, bd = 1e9; for (const o of players) { if (o === me || !o.alive) continue; const d = Math.abs(o.x - me.x) + Math.abs(o.y - me.y); if (d < bd) { bd = d; best = o; } } return best || me; };
 
     // ---- 床(芝生)を一度だけ描く ----
@@ -39,8 +40,8 @@ GAMES.bomb = (() => {
     })();
 
     const game = {
-      title: 'ボム・パニック', sub: 'ばくだんで ブロックをこわして、相手をふきとばせ!', rounds: 3, bgm: 'bomb',
-      rule: (N > 2 ? '最後まで のこった人がラウンドの勝ち。' : '') + '先に3ラウンド取った人の勝ち!  90秒たつと ブロックが ふってくる',
+      title: 'ボム・パニック', sub: 'ばくだんで ブロックをこわして、相手をふきとばせ!', rounds: R.rounds || 3, bgm: 'bomb',
+      rule: (N > 2 ? '最後まで のこった人がラウンドの勝ち。' : '') + `先に${R.rounds || 3}ラウンド取った人の勝ち!` + (SUDDEN_AT ? `  ${SUDDEN_AT}秒たつと ブロックが ふってくる` : ''),
       help(p, cpu) {
         if (cpu) return [['COM', 'コンピューターが相手']];
         const K = KEY_LABEL[p];
@@ -63,10 +64,12 @@ GAMES.bomb = (() => {
         const bricks = [];
         for (let r = 1; r < ROWS - 1; r++) for (let c = 1; c < COLS - 1; c++) if (grid[r][c] && grid[r][c].k === 'brick') bricks.push([c, r]);
         const want = N > 2 ? { fire: 9, bomb: 9, speed: 6, kick: 3 } : { fire: 7, bomb: 7, speed: 5, kick: 2 };
+        for (const k in want) want[k] = Math.round(want[k] * [0, 1, 1.8][ITEMS_ON]);
+        if (R.kick) want.kick = 0;
         const pool = []; for (const k in want) for (let i = 0; i < want[k]; i++) pool.push(k);
         bricks.sort(() => Math.random() - 0.5);
         for (const [c, r] of bricks) { if (!pool.length) break; if (!grid[r][c].item) grid[r][c].item = pool.pop(); }
-        players = Array.from({ length: N }, (_, i) => ({ i, x: spawns[i][0] + 0.5, y: spawns[i][1] + 0.5, alive: true, range: 2, max: 1, speed: 3.6, kick: false, dir: i ? 'left' : 'right', walk: 0, moving: false, deadT: 0, inv: 0, pick: null }));
+        players = Array.from({ length: N }, (_, i) => ({ i, x: spawns[i][0] + 0.5, y: spawns[i][1] + 0.5, alive: true, range: R.fire || 2, max: R.bombs || 1, speed: 3.6, kick: !!R.kick, dir: i ? 'left' : 'right', walk: 0, moving: false, deadT: 0, inv: 0, pick: null }));
         players.forEach(p => p.dir = (p.i === 0 || p.i === 3) ? 'down' : 'up');
         roundT = 0; roundOver = null; endT = 0; sudden = false; fallQ = spiralOrder(); fallT = 0; falling = [];
         for (const a of ais) if (a) a.reset();
@@ -205,7 +208,7 @@ GAMES.bomb = (() => {
     function step(dt, ended) {
       roundT += dt; P.update(dt);
       // ブロックがふってくる
-      if (!ended && roundT > SUDDEN_AT) {
+      if (!ended && SUDDEN_AT && roundT > SUDDEN_AT) {
         if (!sudden) { sudden = true; Audio2.sfx('warn'); FX.flash(0.25, '#ff2020'); }
         fallT -= dt;
         if (fallT <= 0 && fallQ.length) {
@@ -438,7 +441,7 @@ GAMES.bomb = (() => {
       }
       const rem = Math.max(0, SUDDEN_AT - roundT);
       if (sudden) text(g, 'ブロックが ふってくる!', W / 2, 72, { size: 40, col: Math.floor(roundT * 4) % 2 ? '#ff4040' : '#ffd040', stroke: 6, strokeCol: '#000' });
-      else text(g, `${Math.floor(rem / 60)}:${String(Math.floor(rem % 60)).padStart(2, '0')}`, W / 2, 72, { size: 56, en: true, col: rem < 10 ? '#ff5050' : '#fff' });
+      else if (SUDDEN_AT) text(g, `${Math.floor(rem / 60)}:${String(Math.floor(rem % 60)).padStart(2, '0')}`, W / 2, 72, { size: 56, en: true, col: rem < 10 ? '#ff5050' : '#fff' });
     }
     function drawHudMulti(g, M) {
       const xs = [30, 455, W / 2 + 150, W / 2 + 575];
@@ -463,7 +466,7 @@ GAMES.bomb = (() => {
       }
       const rem = Math.max(0, SUDDEN_AT - roundT);
       if (sudden) text(g, 'ふってくる!', W / 2, 72, { size: 34, col: Math.floor(roundT * 4) % 2 ? '#ff4040' : '#ffd040', stroke: 6, strokeCol: '#000' });
-      else text(g, `${Math.floor(rem / 60)}:${String(Math.floor(rem % 60)).padStart(2, '0')}`, W / 2, 72, { size: 52, en: true, col: rem < 10 ? '#ff5050' : '#fff' });
+      else if (SUDDEN_AT) text(g, `${Math.floor(rem / 60)}:${String(Math.floor(rem % 60)).padStart(2, '0')}`, W / 2, 72, { size: 52, en: true, col: rem < 10 ? '#ff5050' : '#fff' });
     }
     game.dbg = () => ({ players, bombs, items, flames, grid });
     game.resetRound(0);
@@ -524,7 +527,7 @@ GAMES.bomb = (() => {
       this.cool -= dt; this.think_t -= dt;
       const c = Math.floor(me.x), r = Math.floor(me.y);
       if (this.think_t > 0 && this.plan) return this.steer(me, o);
-      this.think_t = 0.12;
+      this.think_t = this.strong ? 0.06 : 0.12;
       const D = this.danger(api);
       const { COLS, ROWS, blockAt, DIRS } = api;
       const B = this.bfs(api, c, r, me, D, me.speed);
@@ -583,5 +586,15 @@ GAMES.bomb = (() => {
       return o;
     }
   }
-  return { create, name: 'ボム・パニック', counts: [2, 3, 4] };
+  return {
+    create, name: 'ボム・パニック', counts: [2, 3, 4],
+    rules: [
+      { key: 'rounds', label: '何ラウンド先取', opts: [[1, '1'], [2, '2'], [3, '3'], [5, '5']], def: 3 },
+      { key: 'fire', label: 'さいしょの火力', opts: [[1, '1'], [2, '2'], [3, '3'], [5, '5']], def: 2 },
+      { key: 'bombs', label: 'さいしょのボムの数', opts: [[1, '1'], [2, '2'], [3, '3']], def: 1 },
+      { key: 'kick', label: 'さいしょからキック', opts: [[0, 'なし'], [1, 'あり']], def: 0 },
+      { key: 'items', label: 'アイテム', opts: [[0, 'なし'], [1, 'ふつう'], [2, 'たくさん']], def: 1 },
+      { key: 'sudden', label: 'ブロックがふってくる', opts: [[60, '60秒'], [90, '90秒'], [120, '120秒'], [0, 'なし']], def: 90 },
+    ],
+  };
 })();

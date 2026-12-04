@@ -35,22 +35,23 @@ function drawSlime(g, s) {
 
 GAMES.soccer = (() => {
   const { GROUND, GOAL_X, GOAL_TOP, R, BR } = SOC;
-  const G_BALL = 1750, G_SLIME = 3200, JUMP = 1180, SPEED = 640;
-  const CAMP_LIMIT = 2.2;
+  const G_SLIME = 3200, SPEED = 640;
 
   function create(opt) {
     const P = new Particles();
     let sl, ball, roundOver, goalT, scorer, flashes, netShake, kickoffT, lastTouch;
     const N = opt.n, team = i => i % 2;
-    const ais = opt.com.map(c => c ? new SoccerAI() : null);
+    const RL = opt.rules || {}, CAMP_LIMIT = RL.camp ?? 2.2, G_BALL = RL.ball || 1750, JUMP = RL.jump || 1180, PTS = RL.rounds || 5;
+    SOC.GB = G_BALL;
+    const ais = opt.com.map(c => c ? comLevel(new SoccerAI(), RL.com) : null);
     const KEYS_MOVE = ['A D', '← →', 'J L', 'テンキー4 6'], KEYS_JUMP = ['W', '↑', 'I', 'テンキー8'];
     const crowdFlashes = [];
 
     const game = {
       sides: 2, pcol: p => SLIME_COL[p],
       sideName: s => N > 2 ? ['赤チーム', '青チーム'][s] : pname(opt, s),
-      title: 'ぷにぷにサッカー', sub: 'ジャンプとキックで ボールを相手のゴールへ!', rounds: 5, bgm: 'soccer', introLen: 1.6, roundEndLen: 2.6,
-      rule: (N > 2 ? '1P・3P(赤) 対 2P・4P(青)! ' : '') + '先に5点取ったほうの勝ち!  自分のゴールに2秒以上いると相手の点',
+      title: 'ぷにぷにサッカー', sub: 'ジャンプとキックで ボールを相手のゴールへ!', rounds: PTS, bgm: 'soccer', introLen: 1.6, roundEndLen: 2.6,
+      rule: (N > 2 ? '1P・3P(赤) 対 2P・4P(青)! ' : '') + `先に${PTS}点取ったほうの勝ち!` + (CAMP_LIMIT ? `  自分のゴールに${Math.floor(CAMP_LIMIT)}秒以上いると相手の点` : ''),
       introLabel(M) { return `${M.score[0]} - ${M.score[1]}`; },
       roundLabel(w) { return w < 0 ? 'NO GOAL' : 'GOAL!!'; },
       help(p, cpu) {
@@ -115,7 +116,7 @@ GAMES.soccer = (() => {
         for (const t of s.trail) t.t += dt; s.trail = s.trail.filter(t => t.t < 0.25);
         // 自分のゴールに居すわり
         const inOwn = s.t === 0 ? s.x < GOAL_X - 10 : s.x > W - GOAL_X + 10;
-        if (inOwn && !ended) { s.camp += dt; if (s.camp > CAMP_LIMIT && roundOver === null && scorer === null) { scorer = 1 - s.t; goalT = 0.001; penalty(s); } }
+        if (inOwn && !ended && CAMP_LIMIT) { s.camp += dt; if (s.camp > CAMP_LIMIT && roundOver === null && scorer === null) { scorer = 1 - s.t; goalT = 0.001; penalty(s); } }
         else s.camp = Math.max(0, s.camp - dt * 2);
       }
       // スライムどうし
@@ -333,13 +334,13 @@ GAMES.soccer = (() => {
       // ボールの落ちてくる場所を予想
       let x = ball.x, y = ball.y, vx = ball.vx, vy = ball.vy, t = 0;
       const hitY = SOC.GROUND - SOC.R - 20;
-      while (t < 1.2) { vy += 1750 / 60; x += vx / 60; y += vy / 60; t += 1 / 60; if (x < 34 || x > W - 34) vx = -vx * 0.75; if (y > hitY && vy > 0) break; }
+      while (t < 1.2) { vy += (SOC.GB || 1750) / 60; x += vx / 60; y += vy / 60; t += 1 / 60; if (x < 34 || x > W - 34) vx = -vx * 0.75; if (y > hitY && vy > 0) break; }
       const dir = me.t ? -1 : 1; // せめる向き
       // 味方のほうがボールに近ければ、自分は守り(ゴール前で待つ)
       const mate = mates[0];
       const defend = mate && Math.abs(mate.x - x) + 40 < Math.abs(me.x - x) && !ball.held;
       if (this.react <= 0) {
-        this.react = 0.08;
+        this.react = this.strong ? 0.04 : 0.08;
         // ボールの うしろがわに回りこんで、相手ゴールの方へ打つ
         let target = x - dir * 48;
         if ((ball.x - me.x) * dir < -20 && ball.y > SOC.GROUND - 300) target = ball.x - dir * 95; // ボールが自分の後ろ→回りこむ
@@ -352,10 +353,18 @@ GAMES.soccer = (() => {
       o.x = Math.abs(d) > 14 ? Math.sign(d) : 0;
       const bx = ball.x - me.x, by = ball.y - me.y;
       if (Math.abs(bx) < 150 && by > -330 && by < -120 && ball.vy > -200 && me.ground && (bx * dir > -25 || Math.abs(me.x - (me.t ? W - SOC.GOAL_X : SOC.GOAL_X)) < 260)) o.jump = true;
-      if (Math.hypot(bx, by) < 190 && bx * dir > -30 && Math.random() < 0.3) o.pa = true;
+      if (Math.hypot(bx, by) < 190 && bx * dir > -30 && Math.random() < (this.strong ? 0.5 : 0.3)) o.pa = true;
       if (Math.abs(d) > 500 && Math.random() < 0.02) o.pb = true;
       return o;
     }
   }
-  return { create, name: 'ぷにぷにサッカー', counts: [2, 4] };
+  return {
+    create, name: 'ぷにぷにサッカー', counts: [2, 4],
+    rules: [
+      { key: 'rounds', label: '何点先取', opts: [[3, '3点'], [5, '5点'], [7, '7点'], [10, '10点']], def: 5 },
+      { key: 'camp', label: 'ゴールにいられる時間', opts: [[2.2, '2秒'], [5, '5秒'], [0, 'せいげんなし']], def: 2.2 },
+      { key: 'ball', label: 'ボールのおもさ', opts: [[1150, 'かるい'], [1750, 'ふつう'], [2400, 'おもい']], def: 1750 },
+      { key: 'jump', label: 'ジャンプ力', opts: [[1000, 'ひくい'], [1180, 'ふつう'], [1380, 'たかい']], def: 1180 },
+    ],
+  };
 })();

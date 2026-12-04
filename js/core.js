@@ -484,6 +484,49 @@ class Match {
   }
 }
 
+// ---------- 自分たちで決めるルール ----------
+// 各ゲームは rules: [{ key, label, opts: [[値, '表示'], ...], def }] を持つ。全ゲーム共通で COM の強さもある。
+const COMMON_RULES = [{ key: 'com', label: 'COMの強さ', opts: [[0, 'よわい'], [1, 'ふつう'], [2, 'つよい']], def: 1 }];
+function ruleDefs(id) { return ((GAMES[id] && GAMES[id].rules) || []).concat(COMMON_RULES); }
+function defaultRules(id) { const R = {}; for (const d of ruleDefs(id)) R[d.key] = d.def; return R; }
+const _rulesCache = {};
+function loadRules(id) {
+  if (_rulesCache[id]) return Object.assign({}, _rulesCache[id]);
+  const R = defaultRules(id);
+  try {
+    const s = JSON.parse(localStorage.getItem('taisen_rules_' + id) || '{}');
+    for (const d of ruleDefs(id)) if (d.opts.some(o => o[0] === s[d.key])) R[d.key] = s[d.key];
+  } catch (e) { }
+  _rulesCache[id] = Object.assign({}, R);
+  return R;
+}
+function saveRules(id, R) { _rulesCache[id] = Object.assign({}, R); try { localStorage.setItem('taisen_rules_' + id, JSON.stringify(R)); } catch (e) { } }
+function ruleLabel(id, key, v) { const d = ruleDefs(id).find(d => d.key === key); const o = d && d.opts.find(o => o[0] === v); return o ? o[1] : String(v); }
+// 決まりが ふだんと ちがうものだけ の 一覧(メニューのカードに出す)
+function changedRules(id, R) { return ruleDefs(id).filter(d => R[d.key] !== d.def).map(d => d.label + ': ' + ruleLabel(id, d.key, R[d.key])); }
+// COM の強さ: よわい は 反応を おそくして 動きを にぶくする。つよい は ai.strong を立て、各 AI が 手かげんを やめる
+function comLevel(ai, lv) {
+  if (!ai) return ai;
+  if (lv >= 2) { ai.strong = true; return ai; }
+  if (lv !== 0) return ai;
+  const think = ai.think.bind(ai), q = [], out = { x: 0, y: 0, a: false, b: false, pa: false, pb: false, jump: false };
+  let t = 0;
+  ai.think = (dt, ...rest) => {
+    t += dt;
+    q.push([t, Object.assign({}, think(dt, ...rest))]);
+    let cur = null;
+    while (q.length && q[0][0] <= t - 0.2) cur = q.shift()[1];
+    out.pa = false; out.pb = false; out.jump = false;
+    if (cur) {
+      Object.assign(out, cur);
+      out.x *= 0.72; out.y *= 0.72;
+      if (out.pa && Math.random() < 0.4) out.pa = false;
+    }
+    return out;
+  };
+  return ai;
+}
+
 // ---------- アプリ本体 ----------
 const GAMES = {};
 const App = {
@@ -497,6 +540,7 @@ const App = {
     if (info.counts && !info.counts.includes(opt.n)) opt.n = info.counts.filter(c => c <= opt.n).pop() || info.counts[0];
     if (!opt.com || opt.com.length < opt.n) opt.com = Array.from({ length: opt.n }, (_, p) => !!(opt.demo || (opt.cpu && p > 0)));
     opt.com = opt.com.slice(0, opt.n);
+    opt.rules = Object.assign(loadRules(id), opt.rules || {});
     const game = GAMES[id].create(opt);
     this.match = new Match(game, Object.assign({}, opt, { id }));
     game.match = this.match;
