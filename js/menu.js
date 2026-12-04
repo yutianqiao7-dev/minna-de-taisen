@@ -8,8 +8,10 @@ const MENU_GAMES = [
   { id: 'race', name: 'グランプリ・レース', desc: 'ドリフトと ニトロで 3周勝負', col: '#5ad0ff' },
   { id: 'hockey', name: 'エアホッケー', desc: 'パックを 打ちあう 2人用', col: '#c08aff' },
 ];
+// スマホ(タッチ・部屋あそび)のときは 大きな画面にする
+function bigUI() { return online() || (typeof Phone !== 'undefined' && Phone.on) || (window.matchMedia && matchMedia('(pointer: coarse)').matches); }
 const Menu = {
-  sel: 0, n: 2, com: 0, row: 0, t: 0, sparks: new Particles(), hover: -1, mapSeed: 0, ed: null,
+  sel: 0, n: 2, com: 0, row: 0, t: 0, sparks: new Particles(), hover: -1, mapSeed: 0, ed: null, sheet: null,
   enter() { this.t = 0; if (online()) { Room.compact(); this.syncHumans(); } },
   // スマホの 部屋: つながっている人数に 合わせる
   syncHumans() { const h = Room.humans(); if (h !== this._h) { this._h = h; this.n = clamp(h, 2, 4); } },
@@ -29,6 +31,7 @@ const Menu = {
       S.add({ kind: 'glow', x: rand(0, W), y: H + 20, vx: rand(-40, 40), vy: rand(-220, -90), size: rand(4, 12), life: rand(2.5, 5), col: P_COL[p], alpha: 0.8 });
     }
     if (this.ed) { this.updateEditor(dt); mouse.moved = false; return; }
+    if (this.sheet) { this.updateSheet(dt); mouse.moved = false; return; }
     const d = anyDir();
     if (d) {
       Audio2.sfx('move');
@@ -59,11 +62,77 @@ const Menu = {
       if (rHover) { this.row = 3; this.openEditor(); }
       else if (nHover > 0) { this.n = nHover; this.row = 1; Audio2.sfx('move'); }
       else if (cHover >= 0 && !online()) { if (cHover < this.eff().n) { this.com = cHover; this.row = 2; Audio2.sfx('move'); } }
-      else if (this.hover >= 0) { this.row = 0; if (this.sel === this.hover || touch.any) this.go(this.hover); else { this.sel = this.hover; Audio2.sfx('move'); } }
+      else if (this.hover >= 0) { this.row = 0; if (touch.any || bigUI()) this.openSheet(this.hover); else if (this.sel === this.hover) this.go(this.hover); else { this.sel = this.hover; Audio2.sfx('move'); } }
       touch.any = false;
     } else if (mouse.moved && this.hover >= 0 && this.hover !== this.sel) { this.sel = this.hover; Audio2.sfx('move'); }
     mouse.moved = false;
     if (anyPressed()) { if (this.row === 3) this.openEditor(); else this.go(this.sel); }
+  },
+  // ---- ゲームの案内画面(スマホで カードを タップしたとき): あそぶ / ルール ----
+  openSheet(i) { this.sel = i; this.sheet = { i, t: 0, btn: 1 }; Audio2.sfx('ok'); touch.any = false; mouse.click = false; },
+  closeSheet() { this.sheet = null; Audio2.sfx('move'); touch.any = false; },
+  sheetL() { return { x: 160, y: 60, w: 1600, h: 960 }; },
+  sheetBtn(k) { return k ? [900, 720, 800, 190] : [220, 720, 640, 190]; },
+  sheetClose() { return [1620, 40, 160, 160]; },
+  updateSheet(dt) {
+    const S = this.sheet; S.t += dt;
+    const back = pressedKeys.has('Escape') || pressedKeys.has('Backspace') || pads.some(p => p.pb || p.start);
+    if (back && S.t > 0.2) { this.closeSheet(); return; }
+    const d = anyDir();
+    if (d === 'left' || d === 'right') { S.btn = d === 'left' ? 0 : 1; Audio2.sfx('move'); }
+    const mx = touch.any ? touch.tapPos[0] : mouse.x, my = touch.any ? touch.tapPos[1] : mouse.y;
+    const inR = ([x, y, w, h]) => mx > x && mx < x + w && my > y && my < y + h;
+    if ((mouse.click || touch.any) && S.t > 0.25) {
+      touch.any = false;
+      if (inR(this.sheetClose())) { this.closeSheet(); return; }
+      if (inR(this.sheetBtn(1))) { this.sheet = null; this.go(S.i); return; }
+      if (inR(this.sheetBtn(0))) { this.openEditor(); return; }
+      const L = this.sheetL();
+      if (!inR([L.x, L.y, L.w, L.h])) { this.closeSheet(); return; }
+    }
+    if (anyPressed() && S.t > 0.25) { if (S.btn) { this.sheet = null; this.go(S.i); } else this.openEditor(); }
+  },
+  drawSheet(g) {
+    const S = this.sheet, L = this.sheetL(), G = MENU_GAMES[S.i], t = this.t, a = Math.min(1, S.t * 6);
+    const k = 0.92 + 0.08 * easeOutBack(Math.min(1, S.t * 4));
+    g.save(); g.globalAlpha = a;
+    g.fillStyle = 'rgba(3,4,10,0.8)'; g.fillRect(0, 0, W, H);
+    g.translate(W / 2, H / 2); g.scale(k, k); g.translate(-W / 2, -H / 2);
+    g.save(); g.globalCompositeOperation = 'lighter'; g.globalAlpha = 0.35 * a; g.drawImage(glowSprite(G.col), L.x - 120, L.y - 120, L.w + 240, L.h + 240); g.restore();
+    panel(g, L.x, L.y, L.w, L.h, { r: 40, border: G.col, lw: 6, top: 'rgba(30,34,60,0.99)', bot: 'rgba(12,14,28,0.99)' });
+    // 左: うごく 見本
+    const px = L.x + 60, py = L.y + 60, pw = 760, ph = 480;
+    g.save(); roundRect(g, px, py, pw, ph, 26); g.clip();
+    const sc = ph / 330; g.translate(px, py); g.scale(sc, sc); this.preview(g, S.i, 0, 0, pw / sc, 330);
+    g.restore();
+    roundRect(g, px, py, pw, ph, 26); g.lineWidth = 4; g.strokeStyle = 'rgba(255,255,255,0.35)'; g.stroke();
+    // 右: なまえ と 説明 と 今の ルール
+    const rx = L.x + 870, rw = L.w - 870 - 60;
+    text(g, G.name, rx + rw / 2, py + 60, { size: 76, col: G.col, stroke: 10, strokeCol: '#0a0a14', maxW: rw });
+    text(g, G.desc, rx + rw / 2, py + 150, { size: 40, col: '#fff', maxW: rw });
+    const E = this.eff(S.i), cs = this.counts(S.i);
+    const who = (cs.length === 1 ? cs[0] + '人用' : cs.join('・') + '人') + '    こんかい: ' + E.n + '人' + (E.com ? '(COM ' + E.com + '人)' : '');
+    text(g, who, rx + rw / 2, py + 220, { size: 34, col: '#ffe9a8', maxW: rw });
+    const R = loadRules(G.id), defs = ruleDefs(G.id).filter(d => d.key !== 'com').slice(0, 5);
+    roundRect(g, rx, py + 262, rw, 218, 22); g.fillStyle = 'rgba(0,0,0,0.3)'; g.fill();
+    defs.forEach((d, j) => {
+      const yy = py + 300 + j * 42, ch = R[d.key] !== d.def;
+      text(g, d.label, rx + 26, yy, { size: 30, col: 'rgba(255,255,255,0.8)', align: 'left', maxW: rw * 0.6, shadow: false });
+      text(g, ruleLabel(G.id, d.key, R[d.key]), rx + rw - 26, yy, { size: 32, col: ch ? '#ffd24a' : '#fff', align: 'right', maxW: rw * 0.36, shadow: false });
+    });
+    // 大きな ボタン
+    [['⚙ ルールを きめる', '#5ab8ff', '#2a6cff', '#13348a'], ['▶ あそぶ!', '#fff3b0', '#ff9a1a', '#8a4a00']].forEach(([s, c1, c2, sh], b) => {
+      const [x, y, w, h] = this.sheetBtn(b), on = S.btn === b;
+      roundRect(g, x, y + 12, w, h, 60); g.fillStyle = sh; g.fill();
+      roundRect(g, x, y, w, h, 60); const gr = g.createLinearGradient(0, y, 0, y + h); gr.addColorStop(0, c1); gr.addColorStop(1, c2); g.fillStyle = gr; g.fill();
+      g.lineWidth = on ? 7 : 4; g.strokeStyle = on ? '#fff' : 'rgba(255,255,255,0.5)'; g.stroke();
+      text(g, s, x + w / 2, y + h / 2 + 4, { size: b ? 84 : 62, col: b ? '#2a1600' : '#fff', shadow: !b, maxW: w - 40 });
+    });
+    // とじる
+    const [cx, cy, cw] = this.sheetClose();
+    g.beginPath(); g.arc(cx + cw / 2, cy + cw / 2, 58, 0, TAU); g.fillStyle = 'rgba(20,22,40,0.95)'; g.fill(); g.lineWidth = 5; g.strokeStyle = 'rgba(255,255,255,0.7)'; g.stroke();
+    text(g, '✕', cx + cw / 2, cy + cw / 2 + 3, { size: 64, col: '#fff', shadow: false });
+    g.restore();
   },
   // ---- ルール設定の画面 ----
   openEditor() {
@@ -74,19 +143,40 @@ const Menu = {
   closeEditor() { saveRules(this.ed.id, this.ed.R); this.ed = null; Audio2.sfx('ok'); touch.any = false; },
   edDefs() { return ruleDefs(this.ed.id); },
   edLayout() {
-    const defs = this.edDefs(), rh = defs.length > 6 ? 80 : 88, h = 215 + defs.length * rh + 125, y0 = Math.max(8, (H - h) / 2);
-    return { defs, rh, y0, h, x0: 250, w: W - 500, rowY: i => y0 + 205 + i * rh, btnY: y0 + h - 78 };
+    const defs = this.edDefs();
+    if (bigUI()) {
+      // スマホ: 画面いっぱいに 2列で 大きく
+      const x0 = 24, w = W - 48, y0 = 16, h = H - 32, per = Math.ceil(defs.length / 2);
+      const avail = h - 118 - 160, rh = Math.min(200, avail / per), top = y0 + 118 + (avail - rh * per) / 2, colW = w / 2 - 70;
+      const row = i => {
+        const col = i < per ? 0 : 1, r = i % per, cx = x0 + 45 + col * (w / 2), ty = top + r * rh;
+        return { lx: cx + 14, ly: ty + 38, ls: 44, lw: colW * 0.62, cx0: cx, cw: colW, cy: ty + rh * 0.62 + 6, ch: Math.min(108, rh * 0.5), hl: [cx - 16, ty + 4, colW + 32, rh - 8], note: [cx + colW, ty + 38], ns: 30, fs: 44, vs: 60 };
+      };
+      return { defs, big: true, x0, y0, w, h, row, btnY: y0 + h - 80 };
+    }
+    const rh = defs.length > 6 ? 80 : 88, h = 215 + defs.length * rh + 125, y0 = Math.max(8, (H - h) / 2), x0 = 250;
+    const row = i => { const y = y0 + 205 + i * rh; return { lx: x0 + 70, ly: y, ls: 36, lw: 470, cx0: x0 + 560, cw: 656, cy: y, ch: 66, hl: [x0 + 30, y - 40, W - 560, 80], note: null, ns: 20, fs: 30, vs: 42 }; };
+    return { defs, big: false, x0, y0, w: W - 500, h, row, btnY: y0 + h - 78 };
   },
-  pillRect(i, k) { const L = this.edLayout(); return [L.x0 + 560 + k * 214, L.rowY(i) - 32, 200, 64]; },
+  pillRect(i, k) {
+    const L = this.edLayout(), R = L.row(i), n = L.defs[i].opts.length;
+    if (!L.big) return [R.cx0 + k * 214, R.cy - 32, 200, 64];
+    const pw = Math.min(280, (R.cw - 16 * (n - 1)) / n);
+    return [R.cx0 + k * (pw + 16), R.cy - R.ch / 2, pw, R.ch];
+  },
   // 数字の決まり: [−] 数字 [+]
-  stepRect(i, s) { const L = this.edLayout(); return [L.x0 + 560 + (s > 0 ? 520 : 0), L.rowY(i) - 34, 136, 68]; },
+  stepRect(i, s) {
+    const L = this.edLayout(), R = L.row(i);
+    if (!L.big) return [R.cx0 + (s > 0 ? 520 : 0), R.cy - 34, 136, 68];
+    return [s > 0 ? R.cx0 + R.cw - 190 : R.cx0, R.cy - R.ch / 2, 190, R.ch];
+  },
   stepBy(i, s) {
     const d = this.edDefs()[i], k = d.opts.findIndex(o => o[0] === this.ed.R[d.key]);
     const nk = clamp(k + s, 0, d.opts.length - 1);
     if (nk === k) { Audio2.sfx('clink'); return; }
     this.setRule(i, nk); this.ed.pop = { i, t: 0 };
   },
-  edBtnRect(k) { const L = this.edLayout(); return [W / 2 + (k ? 30 : -430), L.btnY - 40, 400, 80]; },
+  edBtnRect(k) { const L = this.edLayout(); return L.big ? [W / 2 + (k ? 30 : -650), L.btnY - 58, 620, 116] : [W / 2 + (k ? 30 : -430), L.btnY - 40, 400, 80]; },
   setRule(i, k) {
     const E = this.ed, d = this.edDefs()[i], o = d.opts[k];
     if (!o || E.R[d.key] === o[0]) return;
@@ -135,50 +225,56 @@ const Menu = {
     g.save(); g.globalAlpha = a;
     g.fillStyle = 'rgba(3,4,10,0.78)'; g.fillRect(0, 0, W, H);
     panel(g, L.x0, L.y0, L.w, L.h, { r: 30, border: G.col, lw: 4, top: 'rgba(28,32,56,0.98)', bot: 'rgba(12,14,28,0.98)' });
-    text(g, G.name + ' の ルール', W / 2, L.y0 + 70, { size: 60, col: G.col, stroke: 8, strokeCol: '#0a0a14', maxW: L.w - 80 });
-    text(g, '自分たちで 好きな決まりに かえられるよ(かえた決まりは おぼえておく)', W / 2, L.y0 + 138, { size: 26, col: 'rgba(255,255,255,0.7)', shadow: false });
+    if (L.big) text(g, G.name + ' の ルール', W / 2, L.y0 + 62, { size: 66, col: G.col, stroke: 9, strokeCol: '#0a0a14', maxW: L.w - 80 });
+    else {
+      text(g, G.name + ' の ルール', W / 2, L.y0 + 70, { size: 60, col: G.col, stroke: 8, strokeCol: '#0a0a14', maxW: L.w - 80 });
+      text(g, '自分たちで 好きな決まりに かえられるよ(かえた決まりは おぼえておく)', W / 2, L.y0 + 138, { size: 26, col: 'rgba(255,255,255,0.7)', shadow: false });
+    }
     L.defs.forEach((d, i) => {
-      const y = L.rowY(i), on = E.row === i;
-      if (on) { roundRect(g, L.x0 + 30, y - 40, L.w - 60, 80, 22); g.fillStyle = 'rgba(255,230,120,0.10)'; g.fill(); g.strokeStyle = 'rgba(255,230,120,' + (0.55 + 0.35 * Math.sin(t * 6)) + ')'; g.lineWidth = 3; g.stroke(); }
+      const R = L.row(i), on = E.row === i && !L.big;
+      if (on) { const [hx, hy, hw, hh] = R.hl; roundRect(g, hx, hy, hw, hh, 22); g.fillStyle = 'rgba(255,230,120,0.10)'; g.fill(); g.strokeStyle = 'rgba(255,230,120,' + (0.55 + 0.35 * Math.sin(t * 6)) + ')'; g.lineWidth = 3; g.stroke(); }
+      if (L.big) { const [hx, hy, hw, hh] = R.hl; roundRect(g, hx, hy, hw, hh, 26); g.fillStyle = 'rgba(255,255,255,0.04)'; g.fill(); }
       const changed = E.R[d.key] !== d.def;
-      text(g, d.label, L.x0 + 70, y, { size: 36, col: '#fff', align: 'left', maxW: 470 });
-      if (changed) { g.beginPath(); g.arc(L.x0 + 52, y, 7, 0, TAU); g.fillStyle = '#ffd24a'; g.fill(); }
+      text(g, d.label, R.lx, R.ly, { size: R.ls, col: '#fff', align: 'left', maxW: R.lw });
+      if (changed) { g.beginPath(); g.arc(R.lx - 18, R.ly, L.big ? 9 : 7, 0, TAU); g.fillStyle = '#ffd24a'; g.fill(); }
+      if (R.note) text(g, 'ふだんは ' + ruleLabel(E.id, d.key, d.def), R.note[0], R.note[1], { size: R.ns, col: 'rgba(255,255,255,0.55)', align: 'right', shadow: false, maxW: R.cw * 0.36 });
       if (d.num) { this.drawStepper(g, d, i, E, G); return; }
       d.opts.forEach((o, k) => {
         const [x, yy, w, h] = this.pillRect(i, k), sel = E.R[d.key] === o[0];
-        roundRect(g, x, yy, w, h, 32);
+        roundRect(g, x, yy, w, h, h / 2);
         g.fillStyle = sel ? G.col : 'rgba(255,255,255,0.07)'; g.fill();
         g.lineWidth = 3; g.strokeStyle = sel ? '#fff' : 'rgba(255,255,255,0.25)'; g.stroke();
-        text(g, o[1] + (o[0] === d.def && !sel ? '' : ''), x + w / 2, yy + h / 2 + 2, { size: 30, col: sel ? '#14101e' : '#fff', shadow: !sel, maxW: w - 20 });
-        if (o[0] === d.def) text(g, 'ふだん', x + w / 2, yy - 6, { size: 15, col: 'rgba(255,255,255,0.55)', shadow: false });
+        text(g, o[1], x + w / 2, yy + h / 2 + 2, { size: R.fs, col: sel ? '#14101e' : '#fff', shadow: !sel, maxW: w - 20 });
+        if (o[0] === d.def && !L.big) text(g, 'ふだん', x + w / 2, yy - 6, { size: 15, col: 'rgba(255,255,255,0.55)', shadow: false });
       });
     });
     ['ふだんの ルールに もどす', 'けってい'].forEach((s, k) => {
       const [x, y, w, h] = this.edBtnRect(k), on = E.row === L.defs.length && E.btn === k;
-      roundRect(g, x, y, w, h, 40);
-      g.fillStyle = on ? (k ? '#ffd24a' : '#ff6a8a') : 'rgba(255,255,255,0.1)'; g.fill();
-      g.lineWidth = 3; g.strokeStyle = on ? '#fff' : 'rgba(255,255,255,0.4)'; g.stroke();
-      text(g, s, x + w / 2, y + h / 2 + 2, { size: 34, col: on ? '#1a1200' : '#fff', shadow: !on });
+      const hi = on || (L.big && k === 1);
+      roundRect(g, x, y, w, h, h / 2);
+      g.fillStyle = hi ? (k ? '#ffd24a' : '#ff6a8a') : 'rgba(255,255,255,0.1)'; g.fill();
+      g.lineWidth = 3; g.strokeStyle = hi ? '#fff' : 'rgba(255,255,255,0.4)'; g.stroke();
+      text(g, s, x + w / 2, y + h / 2 + 2, { size: L.big ? 48 : 34, col: hi ? '#1a1200' : '#fff', shadow: !hi, maxW: w - 30 });
     });
     g.restore();
-    text(g, '上下: えらぶ    左右 / F / Enter: かえる    G / Esc: もどる    マウス・タッチもOK', W / 2, 1056, { size: 22, col: 'rgba(255,255,255,0.55)', shadow: false });
+    if (!L.big) text(g, '上下: えらぶ    左右 / F / Enter: かえる    G / Esc: もどる    マウス・タッチもOK', W / 2, 1056, { size: 22, col: 'rgba(255,255,255,0.55)', shadow: false });
   },
   drawStepper(g, d, i, E, G) {
-    const v = E.R[d.key], k = d.opts.findIndex(o => o[0] === v), y = this.edLayout().rowY(i);
+    const L = this.edLayout(), Rw = L.row(i), v = E.R[d.key], k = d.opts.findIndex(o => o[0] === v), y = Rw.cy;
     for (const st of [-1, 1]) {
       const [x, yy, w, h] = this.stepRect(i, st), can = st < 0 ? k > 0 : k < d.opts.length - 1;
-      roundRect(g, x, yy, w, h, 34);
+      roundRect(g, x, yy, w, h, h / 2);
       const gr = g.createLinearGradient(0, yy, 0, yy + h);
       gr.addColorStop(0, can ? '#ffffff' : 'rgba(255,255,255,0.12)'); gr.addColorStop(1, can ? G.col : 'rgba(255,255,255,0.06)');
       g.fillStyle = gr; g.fill(); g.lineWidth = 3; g.strokeStyle = can ? '#fff' : 'rgba(255,255,255,0.2)'; g.stroke();
-      text(g, st < 0 ? '−' : '+', x + w / 2, yy + h / 2 + 2, { size: 56, en: true, col: can ? '#14101e' : 'rgba(255,255,255,0.3)', shadow: false });
+      text(g, st < 0 ? '−' : '+', x + w / 2, yy + h / 2 + 2, { size: L.big ? 80 : 56, en: true, col: can ? '#14101e' : 'rgba(255,255,255,0.3)', shadow: false });
     }
-    const cx = this.edLayout().x0 + 560 + 328, pop = E.pop && E.pop.i === i ? 1 + 0.25 * Math.sin(Math.PI * E.pop.t / 0.3) : 1;
-    roundRect(g, cx - 170, y - 34, 340, 68, 34); g.fillStyle = 'rgba(0,0,0,0.35)'; g.fill(); g.lineWidth = 2; g.strokeStyle = 'rgba(255,255,255,0.25)'; g.stroke();
+    const cx = L.big ? Rw.cx0 + Rw.cw / 2 : Rw.cx0 + 328, vw = L.big ? Rw.cw - 420 : 340, vh = L.big ? Rw.ch : 68, pop = E.pop && E.pop.i === i ? 1 + 0.25 * Math.sin(Math.PI * E.pop.t / 0.3) : 1;
+    roundRect(g, cx - vw / 2, y - vh / 2, vw, vh, vh / 2); g.fillStyle = 'rgba(0,0,0,0.35)'; g.fill(); g.lineWidth = 2; g.strokeStyle = 'rgba(255,255,255,0.25)'; g.stroke();
     g.save(); g.translate(cx, y + 2); g.scale(pop, pop);
-    text(g, d.opts[k] ? d.opts[k][1] : String(v), 0, 0, { size: 42, col: v === d.def ? '#fff' : '#ffe27a', stroke: 6, strokeCol: '#0a0a14', maxW: 320 });
+    text(g, d.opts[k] ? d.opts[k][1] : String(v), 0, 0, { size: Rw.vs, col: v === d.def ? '#fff' : '#ffe27a', stroke: 6, strokeCol: '#0a0a14', maxW: vw - 20 });
     g.restore();
-    text(g, 'ふだんは ' + (d.opts.find(o => o[0] === d.def) || [0, d.def])[1], this.edLayout().x0 + 560 + 672, y + 2, { size: 20, col: 'rgba(255,255,255,0.5)', align: 'left', shadow: false, maxW: 168 });
+    if (!L.big) text(g, 'ふだんは ' + (d.opts.find(o => o[0] === d.def) || [0, d.def])[1], this.edLayout().x0 + 560 + 672, y + 2, { size: 20, col: 'rgba(255,255,255,0.5)', align: 'left', shadow: false, maxW: 168 });
   },
   go(i) {
     Audio2.sfx('ok');
@@ -240,6 +336,7 @@ const Menu = {
       text(g, who.join('     '), W / 2, 1022, { size: 22, col: 'rgba(255,255,255,0.75)', shadow: false, maxW: W - 80 });
       text(g, '矢印・WASD: えらぶ    F / . / Enter: スタート    ゲームパッド・マウス・タッチもOK', W / 2, 1056, { size: 20, col: 'rgba(255,255,255,0.45)', shadow: false });
     }
+    if (this.sheet) this.drawSheet(g);
     if (this.ed) this.drawEditor(g);
   },
   // スマホの 部屋: だれが あそぶか(1P〜4P)
