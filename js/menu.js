@@ -7,7 +7,10 @@ const MENU_GAMES = [
   { id: 'sumo', name: 'おしだしアリーナ', desc: 'ぶつかって 溶岩に おとせ', col: '#ff6a3a' },
   { id: 'race', name: 'グランプリ・レース', desc: 'ドリフトと ニトロで 3周勝負', col: '#5ad0ff' },
   { id: 'hockey', name: 'エアホッケー', desc: 'パックを 打ちあう 2人用', col: '#c08aff' },
+  { id: 'paint', name: 'ぬりぬりバトル', desc: 'ローラーで 床を ぬりまくれ', col: '#ff5aa8' },
+  { id: 'gems', name: 'ジュエル・ラッシュ', desc: '洞くつで 宝石を あつめろ', col: '#5ef0d0' },
 ];
+const MCOLS = 4, MROWS = Math.ceil(MENU_GAMES.length / MCOLS);
 // スマホ(タッチ・部屋あそび)のときは 大きな画面にする
 function bigUI() { return online() || (typeof Phone !== 'undefined' && Phone.on) || (window.matchMedia && matchMedia('(pointer: coarse)').matches); }
 const Menu = {
@@ -36,11 +39,11 @@ const Menu = {
     if (d) {
       Audio2.sfx('move');
       if (this.row === 0) {
-        const c = this.sel % 3, r = Math.floor(this.sel / 3);
-        if (d === 'left') this.sel = r * 3 + (c + 2) % 3;
-        if (d === 'right') this.sel = r * 3 + (c + 1) % 3;
-        if (d === 'down') { if (r === 0) this.sel += 3; else this.row = 1; }
-        if (d === 'up' && r === 1) this.sel -= 3;
+        const c = this.sel % MCOLS, r = Math.floor(this.sel / MCOLS);
+        if (d === 'left') this.sel = r * MCOLS + (c + MCOLS - 1) % MCOLS;
+        if (d === 'right') this.sel = r * MCOLS + (c + 1) % MCOLS;
+        if (d === 'down') { if (r < MROWS - 1) this.sel = Math.min(MENU_GAMES.length - 1, this.sel + MCOLS); else this.row = 1; }
+        if (d === 'up' && r > 0) this.sel -= MCOLS;
       } else {
         if (d === 'up') this.row--;
         if (d === 'down' && this.row < 3) this.row++;
@@ -53,7 +56,7 @@ const Menu = {
     this.hover = -1;
     const mx = touch.any ? touch.tapPos[0] : mouse.x, my = touch.any ? touch.tapPos[1] : mouse.y;
     const inR = ([x, y, w, h]) => mx > x && mx < x + w && my > y && my < y + h;
-    for (let i = 0; i < 6; i++) if (inR(this.cardRect(i))) this.hover = i;
+    for (let i = 0; i < MENU_GAMES.length; i++) if (inR(this.cardRect(i))) this.hover = i;
     let nHover = -1, cHover = -1;
     const rHover = inR(this.rRect());
     for (let k = 0; k < 3; k++) if (inR(this.nRect(k))) nHover = k + 2;
@@ -282,7 +285,7 @@ const Menu = {
     const { n, com } = this.eff(i);
     App.startGame(MENU_GAMES[i].id, { n, com: Array.from({ length: n }, (_, p) => p >= n - com), mapSeed: this.mapSeed });
   },
-  cardRect(i) { const w = 540, h = 330, gx = 40, x0 = (W - (w * 3 + gx * 2)) / 2; return [x0 + (i % 3) * (w + gx), 178 + Math.floor(i / 3) * (h + 24), w, h]; },
+  cardRect(i) { const w = 436, h = 330, gx = 24, x0 = (W - (w * MCOLS + gx * (MCOLS - 1))) / 2; return [x0 + (i % MCOLS) * (w + gx), 178 + Math.floor(i / MCOLS) * (h + 24), w, h]; },
   nRect(k) { return [270 + k * 140, 900, 126, 76]; },
   cRect(k) { return [810 + k * 140, 900, 126, 76]; },
   rRect() { return [1440, 896, 420, 84]; },
@@ -295,7 +298,7 @@ const Menu = {
     g.save(); g.translate(W / 2, 92); g.scale(k, k); g.rotate(-0.015);
     text(g, 'みんなで たいせん!', 0, 0, { size: 104, grad: ['#ffffff', '#ffe9a0', '#ffb300', '#ff6a00'], stroke: 16, strokeCol: '#1a0b00', blur: 30, sy: 10 });
     g.restore();
-    for (let i = 0; i < 6; i++) this.drawCard(g, i);
+    for (let i = 0; i < MENU_GAMES.length; i++) this.drawCard(g, i);
     // 人数と COM
     const E = this.eff(), cs = this.counts(this.sel);
     const rowGlow = (r, x, w) => { if (this.row === r) { roundRect(g, x, 888, w, 100, 30); g.strokeStyle = 'rgba(255,230,120,' + (0.55 + 0.35 * Math.sin(t * 6)) + ')'; g.lineWidth = 4; g.stroke(); } };
@@ -465,6 +468,32 @@ const Menu = {
       const my0 = y + h / 2 + Math.sin(t * 2.3 - 0.4) * 60, my1 = y + h / 2 + Math.sin(t * 2.3 + 0.4) * 60;
       if (IMG.mallet_red) { g.drawImage(IMG.mallet_red, x + 50, my0 - 50, 100, 100); g.drawImage(IMG.mallet_blue, x + w - 150, my1 - 50, 100, 100); }
       if (IMG.puck) g.drawImage(IMG.puck, px - 30, py - 30, 60, 60);
+    } else if (i === 6) {
+      if (IMG.paint_floor) g.drawImage(IMG.paint_floor, 300, 200, 1000, 550, x, y, w, h);
+      // 2本の ペンキの すじが のびていく
+      const u = (t * 0.22) % 1.25, cols = ['#ff3355', '#2f86ff'], im = ['roller_red', 'roller_blue'];
+      for (let p = 0; p < 2; p++) {
+        const path = s => [x + 40 + (w - 80) * s, y + h * (p ? 0.68 : 0.32) + Math.sin(s * 7 + p * 2) * 55];
+        const end = Math.min(1, u);
+        g.lineCap = 'round'; g.lineJoin = 'round'; g.strokeStyle = cols[p]; g.lineWidth = 64; g.globalAlpha = 0.92;
+        g.beginPath(); for (let k = 0; k <= 40; k++) { const s = end * k / 40, [px, py] = path(s); k ? g.lineTo(px, py) : g.moveTo(px, py); } g.stroke(); g.globalAlpha = 1;
+        const [px, py] = path(end), [qx, qy] = path(Math.max(0, end - 0.01)), a = Math.atan2(py - qy, px - qx);
+        if (IMG[im[p]] && u < 1.1) { g.save(); g.translate(px, py); g.rotate(a + Math.PI / 2); g.drawImage(IMG[im[p]], -60, -60, 120, 120); g.restore(); }
+      }
+      g.lineCap = 'butt';
+      g.fillStyle = '#ff3355'; for (const [dx, dy, r] of [[0.8, 0.12, 26], [0.86, 0.2, 12], [0.74, 0.08, 10]]) { g.beginPath(); g.arc(x + w * dx, y + h * dy, r, 0, TAU); g.fill(); }
+      g.fillStyle = '#2f86ff'; for (const [dx, dy, r] of [[0.18, 0.9, 28], [0.1, 0.82, 12], [0.26, 0.95, 10]]) { g.beginPath(); g.arc(x + w * dx, y + h * dy, r, 0, TAU); g.fill(); }
+    } else if (i === 7) {
+      if (IMG.cave_floor) g.drawImage(IMG.cave_floor, 380, 230, 1160, 640, x, y, w, h);
+      g.save(); g.globalCompositeOperation = 'lighter';
+      const gems = [['gem_r', 0.22, 0.3, '#ff4a6a'], ['gem_b', 0.5, 0.22, '#4a8cff'], ['gem_g', 0.78, 0.36, '#3ee07a'], ['gem_y', 0.66, 0.72, '#ffd84a']];
+      for (const [, gx, gy, c] of gems) { g.globalAlpha = 0.5 + 0.2 * Math.sin(t * 4 + gx * 9); g.drawImage(glowSprite(c), x + w * gx - 60, y + h * gy - 60, 120, 120); }
+      g.restore();
+      for (const [k, gx, gy] of gems) if (IMG[k]) { const b = Math.sin(t * 3 + gx * 7) * 6; g.drawImage(IMG[k], x + w * gx - 30, y + h * gy - 30 - b, 60, 60); }
+      if (IMG.chest) { const s = 1 + 0.05 * Math.sin(t * 5); g.drawImage(IMG.chest, x + w * 0.36 - 55 * s, y + h * 0.66 - 55 * s, 110 * s, 110 * s); }
+      const mx = x + w * 0.5 + Math.cos(t * 0.9) * w * 0.3, my = y + h * 0.5 + Math.sin(t * 1.8) * h * 0.18, ma = Math.atan2(Math.cos(t * 1.8) * h * 0.36, -Math.sin(t * 0.9) * w * 0.3);
+      if (IMG.miner_red) { g.save(); g.translate(mx, my); g.rotate(ma + Math.PI / 2); g.drawImage(IMG.miner_red, -55, -55, 110, 110); g.restore(); }
+      if (IMG.miner_blue) { g.save(); g.translate(x + w * 0.86, y + h * 0.7); g.rotate(-Math.PI / 2 - 0.4 + Math.sin(t * 2) * 0.2); g.drawImage(IMG.miner_blue, -55, -55, 110, 110); g.restore(); }
     }
   },
 };
@@ -485,6 +514,8 @@ const IMAGE_LIST = [
   ['lava', 'lava.jpg'], 'arena', 'bump_red', 'bump_blue', 'bump_green', 'bump_yellow',
   'car_red', 'car_blue', 'car_green', 'car_yellow', 'tree_big', 'tree_small', 'tires', 'cone',
   'mallet_red', 'mallet_blue', 'puck',
+  ['paint_floor', 'paint_floor.jpg'], 'roller_red', 'roller_blue', 'roller_green', 'roller_yellow', 'pi_can', 'pi_shoes', 'pi_brush',
+  ['cave_floor', 'cave_floor.jpg'], 'miner_red', 'miner_blue', 'miner_green', 'miner_yellow', 'gem_r', 'gem_b', 'gem_g', 'gem_y', 'chest', 'rock',
 ];
 (async () => {
   await Promise.race([document.fonts ? document.fonts.load('900 40px "M PLUS Rounded 1c"').catch(() => { }) : 0, new Promise(r => setTimeout(r, 2500))]);

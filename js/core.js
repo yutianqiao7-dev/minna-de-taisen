@@ -401,15 +401,15 @@ class Match {
     } else if (this.state === 'play' && t < 0.6) {
       text(g, 'GO!', W / 2, H / 2, { size: 200 + t * 300, en: true, grad: ['#e9ffd0', '#6dff6a', '#00b84a'], stroke: 16, strokeCol: '#002a10', alpha: 1 - t / 0.6 });
     } else if (this.state === 'roundEnd') {
-      const w = this.roundWin;
-      if (t > 0.5) {
-        const a = Math.min(1, (t - 0.5) * 3);
+      const w = this.roundWin, d0 = G.roundTextDelay || 0.5;
+      if (t > d0) {
+        const a = Math.min(1, (t - d0) * 3);
         g.save(); g.globalAlpha = a * 0.8;
         const gr = g.createLinearGradient(0, H / 2 - 140, 0, H / 2 + 140);
         gr.addColorStop(0, 'rgba(0,0,0,0)'); gr.addColorStop(0.5, 'rgba(0,0,0,0.75)'); gr.addColorStop(1, 'rgba(0,0,0,0)');
         g.fillStyle = gr; g.fillRect(0, H / 2 - 140, W, 280); g.restore();
         const s = G.roundLabel ? G.roundLabel(w) : w < 0 ? 'DRAW' : this.sideName(w) + ' WIN!';
-        text(g, s, W / 2, H / 2 - 10, { size: 140 * easeOutBack(Math.min(1, (t - 0.5) * 2.5)), en: true, col: w < 0 ? '#ddd' : '#fff', stroke: 14, strokeCol: w < 0 ? '#333' : this.sideCol(w), alpha: a, maxW: W - 100 });
+        text(g, s, W / 2, H / 2 - 10, { size: 140 * easeOutBack(Math.min(1, (t - d0) * 2.5)), en: true, col: w < 0 ? '#ddd' : '#fff', stroke: 14, strokeCol: w < 0 ? '#333' : this.sideCol(w), alpha: a, maxW: W - 100 });
         this.drawScorePips(g, W / 2, H / 2 + 95, a);
       }
     } else if (this.state === 'result') this.drawResult(g);
